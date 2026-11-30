@@ -117,6 +117,33 @@ export function heosCard(device) {
 
   card.appendChild(ctrlRow);
 
+  // CD transport row: Prev / Play / Pause / Next / Stop. Sent over
+  // the AVR telnet layer (PR/PS/NX/ST), fire-and-forget. There is
+  // no transport state or track-progress field to settle against
+  // on this firmware, so no optimistic patch - the three dots in
+  // the header still track the in-flight request.
+  if (currentInput === "CD") {
+    const trRow = document.createElement("div");
+    trRow.className = "controls-row";
+    [
+      ["CDPrev", "Prev"],
+      ["CDPlay", "Play"],
+      ["CDPause", "Pause"],
+      ["CDNext", "Next"],
+      ["CDStop", "Stop"],
+    ].forEach(([cmd, label]) => {
+      const btn = document.createElement("button");
+      btn.className = "temp-btn";
+      btn.textContent = label;
+      btn.title = "CD " + label;
+      btn.addEventListener("click", () =>
+        applyCommandOptimistic(device.id, {}, cmd)
+      );
+      trRow.appendChild(btn);
+    });
+    card.appendChild(trRow);
+  }
+
   // Input grid, built from the driver's Input:* commands
   const inputs = (device.availableCommands || [])
     .filter((c) => c.startsWith("Input:"))
