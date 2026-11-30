@@ -26,12 +26,14 @@ firmware supports a subset only (verified 2026-11-30):
   SI? -> SI<INPUT>           current input (SINET, SIBD, SIAUX1, ...)
   SLP? -> SLPOFF|SLP***      sleep timer (*** = minutes 001-120)
   set: PWON, PWSTANDBY, MUON, MUOFF, SI<T>, SLP***, MV**
-  CD transport (fire-and-forget, no ack): PS001 play, PS000 pause,
-  NX001 next, PR001 previous, ST001 stop. NOTE: this firmware
-  exposes NO track title/number/elapsed/total query (NS?, NT?,
-  ET?, TT?, NSE?, NSA? all silent; HEOS get_now_playing and
-  get_play_position -> 'Command not recognized'), so track
-  progress cannot be read back.
+  CD transport is driven via the HEOS API, NOT the AVR telnet layer
+  (set_play_state state=play|pause|stop, play_next, play_previous):
+  the CEOL N12 is a HEOS network CD receiver and its CD transport
+  ignores AVR PS/NX/PR/ST codes (they return a generic BDSTATUS dump
+  with no effect). NOTE: this firmware exposes NO track
+  title/number/elapsed/total query (HEOS get_now_playing and
+  get_play_position -> 'Command not recognized'), so track progress
+  cannot be read back.
   NOT supported (no reply): MS?, CV?, SD?, DC?, ZM?, NSE?, NSA? — do not use.
   NOTE: wait 1s after PWON before the next command (protocol rule).
 One short connection per command, like the HEOS layer.
@@ -237,18 +239,15 @@ class HeosDevice(Device):
             level = int(command[7:])
             self._avr("MV%02d" % max(0, min(98, level)))
         elif command == "CDPlay":
-            # CD transport over AVR telnet - fire-and-forget: this
-            # firmware sends no ack and exposes no play state, so
-            # success means the command left the wire cleanly.
-            self._avr("PS001")
+            self._call(f"heos://player/set_play_state?pid={self._get_pid()}&state=play")
         elif command == "CDPause":
-            self._avr("PS000")
+            self._call(f"heos://player/set_play_state?pid={self._get_pid()}&state=pause")
         elif command == "CDNext":
-            self._avr("NX001")
+            self._call(f"heos://player/play_next?pid={self._get_pid()}")
         elif command == "CDPrev":
-            self._avr("PR001")
+            self._call(f"heos://player/play_previous?pid={self._get_pid()}")
         elif command == "CDStop":
-            self._avr("ST001")
+            self._call(f"heos://player/set_play_state?pid={self._get_pid()}&state=stop")
         else:
             raise ValueError(f"unknown HEOS command '{command}'")
 
