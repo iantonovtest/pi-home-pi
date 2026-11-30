@@ -91,3 +91,21 @@ export function soundIcon(animated = true) {
     animated ? "playing" : ""
   );
 }
+
+
+// ---- Media transport icons (CD / player controls), static currentColor ----
+export function playIcon() {
+  return svgMarkup("", '<path d="M8 5 L19 12 L8 19 Z" fill="currentColor"/>');
+}
+export function pauseIcon() {
+  return svgMarkup("", '<path d="M7 5h3.4v14H7z M13.6 5H17v14h-3.4z" fill="currentColor"/>');
+}
+export function stopIcon() {
+  return svgMarkup("", '<rect x="6.2" y="6.2" width="11.6" height="11.6" rx="1.6" fill="currentColor"/>');
+}
+export function nextIcon() {
+  return svgMarkup("", '<path d="M6 5 L15 12 L6 19 Z" fill="currentColor"/><path d="M16.4 5h2.4v14h-2.4z" fill="currentColor"/>');
+}
+export function prevIcon() {
+  return svgMarkup("", '<path d="M18 5 L9 12 L18 19 Z" fill="currentColor"/><path d="M5.2 5h2.4v14H5.2z" fill="currentColor"/>');
+}

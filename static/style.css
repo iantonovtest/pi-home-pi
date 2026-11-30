@@ -284,6 +284,13 @@ select:disabled {
 .temp-btn:disabled {
   cursor: not-allowed;
 }
+/* Icon-only circular buttons (CD transport): centre the inline SVG. */
+.temp-btn.icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
 
 .temp-display {
   font-size: 1.4rem;

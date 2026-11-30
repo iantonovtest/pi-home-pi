@@ -6,7 +6,7 @@
 // (Input:* entries).
 import { togglePower, applyCommandOptimistic } from "../api.js";
 import { effectiveValue, isApplying } from "../state.js";
-import { applyingDots, soundIcon } from "../icons.js";
+import { applyingDots, soundIcon, playIcon, pauseIcon, stopIcon, nextIcon, prevIcon } from "../icons.js";
 
 const VOLUME_STEP = 5;
 
@@ -117,14 +117,21 @@ export function heosCard(device) {
 
   card.appendChild(ctrlRow);
 
-  // CD transport row: Prev / Play / Pause / Next / Stop. Sent over
-  // the AVR telnet layer (PR/PS/NX/ST), fire-and-forget. There is
-  // no transport state or track-progress field to settle against
-  // on this firmware, so no optimistic patch - the three dots in
+  // CD transport row: Prev / Play / Pause / Next / Stop, driven via
+  // the HEOS player API (set_play_state / play_next / play_previous).
+  // This firmware exposes no transport state or track-progress field
+  // to settle against, so no optimistic patch - the three dots in
   // the header still track the in-flight request.
   if (currentInput === "CD") {
     const trRow = document.createElement("div");
     trRow.className = "controls-row";
+    const trIcons = {
+      CDPrev: prevIcon,
+      CDPlay: playIcon,
+      CDPause: pauseIcon,
+      CDNext: nextIcon,
+      CDStop: stopIcon,
+    };
     [
       ["CDPrev", "Prev"],
       ["CDPlay", "Play"],
@@ -133,9 +140,10 @@ export function heosCard(device) {
       ["CDStop", "Stop"],
     ].forEach(([cmd, label]) => {
       const btn = document.createElement("button");
-      btn.className = "temp-btn";
-      btn.textContent = label;
+      btn.className = "temp-btn icon-btn";
+      btn.appendChild(trIcons[cmd]());
       btn.title = "CD " + label;
+      btn.setAttribute("aria-label", "CD " + label);
       btn.addEventListener("click", () =>
         applyCommandOptimistic(device.id, {}, cmd)
       );
