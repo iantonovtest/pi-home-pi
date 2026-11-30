@@ -1,0 +1,14 @@
+[Unit]
+Description=Home Control Web Server
+After=network.target
+
+[Service]
+Type=simple
+User=ivo
+WorkingDirectory=/home/ivo/pi-home
+ExecStart=/home/ivo/pi-home/venv/bin/python /home/ivo/pi-home/app.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

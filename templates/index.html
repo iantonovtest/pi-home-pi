@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Home Control</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="page-header">
+    <h1>Home Control</h1>
+    <a href="/agent" class="speed-btn">Agent</a>
+    <button id="scan-network-btn" class="speed-btn">Scan Network</button>
+  </div>
+  <div id="devices"></div>
+  <script type="module" src="{{ url_for('static', filename='src/main.js') }}"></script>
+</body>
+</html>

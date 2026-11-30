@@ -1,0 +1,15 @@
+# secrets & personal data — never commit
+config.json
+home.db
+home.db-shm
+home.db-wal
+vacuum_map/
+
+# python
+venv/
+__pycache__/
+*.pyc
+
+# local artifacts
+*.bak-*
+*.log
