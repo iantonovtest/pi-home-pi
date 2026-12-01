@@ -79,13 +79,34 @@ function drawChart(canvas, history, onRuns, schedule) {
 
   // Heating-on background bands. With change-only storage the on-state only
   // exists on transition timestamps, so it is rendered from explicit
-  // [start, end] run intervals; fall back to per-point ticks for old data.
-  ctx.fillStyle = "rgba(255, 112, 67, 0.16)";
+  // [start, end, inferred?] run intervals; fall back to per-point ticks for
+  // old data. inferred=1 (controller flag missed the run; heat-up detected
+  // from the temp rise) renders hatched.
   if (Array.isArray(onRuns) && onRuns.length) {
-    for (const [s, e] of onRuns) {
+    for (const [s, e, inf] of onRuns) {
       const x0 = Math.max(padL, x(s));
       const x1 = Math.min(CHART_W - padR, x(e));
-      if (x1 > x0) ctx.fillRect(x0, padT, x1 - x0, plotH);
+      if (!(x1 > x0)) continue;
+      if (inf) {
+        ctx.fillStyle = "rgba(255, 112, 67, 0.10)";
+        ctx.fillRect(x0, padT, x1 - x0, plotH);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x0, padT, x1 - x0, plotH);
+        ctx.clip();
+        ctx.strokeStyle = "rgba(255, 112, 67, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let hx = x0 - plotH; hx < x1; hx += 6) {
+          ctx.moveTo(hx, padT + plotH);
+          ctx.lineTo(hx + plotH, padT);
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = "rgba(255, 112, 67, 0.16)";
+        ctx.fillRect(x0, padT, x1 - x0, plotH);
+      }
     }
   } else {
     for (const p of pts) {
@@ -273,7 +294,7 @@ export function waterHeaterCard(device) {
   const legend = document.createElement("div");
   legend.className = "wh-legend";
   legend.innerHTML =
-    '<span class="lg lg-temp"></span>temp<span class="lg lg-sp"></span>setpoint<span class="lg lg-on"></span>heating<span class="lg lg-sched"></span>schedule';
+    '<span class="lg lg-temp"></span>temp<span class="lg lg-sp"></span>setpoint<span class="lg lg-on"></span>heating<span class="lg lg-oninf"></span>heating (inferred)<span class="lg lg-sched"></span>schedule';
   card.appendChild(legend);
 
   // Mode: auto / manual

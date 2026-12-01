@@ -191,7 +191,85 @@ class WaterHeaterDevice(Device):
                 start = None
         if start is not None:
             on_runs.append([start, int(time.time())])
-        return {"history": out, "onRuns": on_runs, "days": 1}
+        actual = [[s, e, 0] for s, e in on_runs]
+        # The controller's heaterOn flag can miss a run (the element runs,
+        # the energy counter ticks, but the boolean never flips -- seen on
+        # the 2026-12-01 04:00 slot). Infer such runs from the tempC
+        # series: a rise >= 1.5 C over any 5-min lookback while not well
+        # above setpoint, sustained >= 5 min. Emitted with inferred=1 so
+        # the card renders them hatched.
+        inferred = self._infer_heater_runs(temps, sps, actual)
+        return {
+            "history": out,
+            "onRuns": sorted(actual + inferred, key=lambda r: r[0]),
+            "days": 1,
+        }
+
+    # Temp-rise signature of real heating. The element's heat-up can be
+    # slow (PWM-modulated: ~1.2 C/10 min observed on the 2026-12-01
+    # 04:00 slot), so a per-point window only flags "rising" (10-min
+    # rise >= 1.2 C); natural drift and post-eco cooling never do. The
+    # real discriminator is the SUSTAINED total: a heat-up keeps climbing
+    # 3-12 C, while hysteresis oscillation around a setpoint only rises
+    # ~2 C per cycle (the intervening cool-down breaks continuity).
+    _INFER_WINDOW = 600   # s of per-point lookback
+    _INFER_RISE = 1.2     # C rise over the lookback window => "rising"
+    _INFER_TOTAL = 3.0    # C total rise over a merged candidate run
+    _INFER_MIN_RUN = 300  # s; shorter candidate runs are treated as noise
+
+    def _infer_heater_runs(self, temps, sps, actual_runs):
+        """Heating intervals implied by temperature rise that are not
+        already covered by recorded heaterOn runs."""
+        import bisect
+        pts = sorted(temps.items())
+        if len(pts) < 4:
+            return []
+        ts = [t for t, _ in pts]
+        vals = [v for _, v in pts]
+        sp_ts = sorted(sps)
+
+        def sp_at(t):
+            i = bisect.bisect_right(sp_ts, t) - 1
+            return sps[sp_ts[i]] if i >= 0 else None
+
+        def v_at(t):
+            i = bisect.bisect_left(ts, t)
+            if i <= 0:
+                return vals[0]
+            if i >= len(vals):
+                return vals[-1]
+            return vals[i - 1] if t - ts[i - 1] <= ts[i] - t else vals[i]
+
+        rising = []
+        for i, t in enumerate(ts):
+            j = bisect.bisect_left(ts, t - self._INFER_WINDOW)
+            if j == 0:
+                continue
+            if t - ts[j] < 120:
+                continue
+            if vals[i] - vals[j] < self._INFER_RISE:
+                continue
+            sp = sp_at(t)
+            if sp is not None and vals[i] >= sp + 2:
+                continue  # already well above setpoint: not a heat-up
+            rising.append(t)
+
+        runs = []
+        for t in rising:
+            if runs and t - runs[-1][1] <= self._INFER_WINDOW:
+                runs[-1][1] = t
+            else:
+                runs.append([t - self._INFER_WINDOW, t])
+        kept = []
+        for s, e in runs:
+            if e - s < self._INFER_MIN_RUN:
+                continue
+            if v_at(e) - v_at(s) < self._INFER_TOTAL:
+                continue  # short oscillation / drift, not a heat-up
+            if any(not (e <= a or s >= b) for a, b, _ in actual_runs):
+                continue  # covered by a recorded run
+            kept.append([s, e, 1])
+        return kept
 
     def get_usage_history(self):
         """Fetches the heater's own usage history from the controller.

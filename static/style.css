@@ -408,6 +408,7 @@ select {
 .wh-legend .lg-temp { background: #4caf50; }
 .wh-legend .lg-sp { background: #e0a94a; }
 .wh-legend .lg-on { background: rgba(255,120,60,0.6); height: 10px; }
+.wh-legend .lg-oninf { background: repeating-linear-gradient(45deg, rgba(255,120,60,0.55) 0 1px, rgba(255,120,60,0.15) 1px 4px); height: 10px; }
 .wh-legend .lg-sched { background: linear-gradient(90deg, rgba(245,158,11,0.6), rgba(96,165,250,0.6)); height: 8px; }
 
 .sched-row {
