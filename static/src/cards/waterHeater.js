@@ -114,19 +114,23 @@ function drawChart(canvas, history, onRuns, schedule) {
     }
   }
 
-  // Setpoint line (dashed amber).
-  ctx.strokeStyle = "#e0a94a";
-  ctx.setLineDash([4, 3]);
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
+  // Setpoint line (dashed amber) — manual mode only; in schedule mode the
+  // yellow dotted schedule step line shows the governing setpoint instead.
   let started = false;
-  for (const p of pts) {
-    if (p.sp === null || p.sp === undefined) { started = false; continue; }
-    if (!started) { ctx.moveTo(x(p.t), y(p.sp)); started = true; }
-    else ctx.lineTo(x(p.t), y(p.sp));
+  if ((schedule || []).filter((s) => s.enabled).length === 0) {
+    ctx.strokeStyle = "#e0a94a";
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    started = false;
+    for (const p of pts) {
+      if (p.sp === null || p.sp === undefined) { started = false; continue; }
+      if (!started) { ctx.moveTo(x(p.t), y(p.sp)); started = true; }
+      else ctx.lineTo(x(p.t), y(p.sp));
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
-  ctx.stroke();
-  ctx.setLineDash([]);
 
   // Temp line (green).
   ctx.strokeStyle = "#4caf50";
@@ -140,42 +144,54 @@ function drawChart(canvas, history, onRuns, schedule) {
   }
   ctx.stroke();
 
-  // Schedule strip: one row per day under the plot, split at slot
-  // boundaries; each segment colored by the setpoint that slot applies
-  // (warm = heating, blue = eco). A slot set at H:M holds until the next
-  // enabled slot, wrapping at midnight.
+  // Schedule: the enabled slots as a yellow dotted step line across the
+  // plot. A slot set at H:M holds until the next enabled slot, wrapping at
+  // midnight; before the first slot of a day the previous day's last slot
+  // governs.
   const slots = (schedule || []).filter((s) => s.enabled)
     .map((s) => ({ m: s.hour * 60 + s.minute, sp: s.setpoint }))
     .sort((a, b) => a.m - b.m);
   if (slots.length > 0) {
-    const segs = [[0, slots[0].m, slots[slots.length - 1].sp]]; // pre-midnight: last slot of prev day
-    for (let i = 0; i < slots.length; i++) {
-      const end = i + 1 < slots.length ? slots[i + 1].m : 1440;
-      segs.push([slots[i].m, end, slots[i].sp]);
-    }
-    const stripY = padT + plotH + 4;
-    const stripH = 9;
     const t0s = t0 / 1000, t1s = t0s + 86400;
     const day0 = localMidnight(t0s);
+    const segs = [[0, slots[0].m, slots[slots.length - 1].sp]]; // pre-midnight: last slot of prev day
+    for (let i = 0; i < slots.length; i++) {
+      const e = i + 1 < slots.length ? slots[i + 1].m : 1440;
+      segs.push([slots[i].m, e, slots[i].sp]);
+    }
+    let baseSp = null;
+    for (let i = slots.length - 1; i >= 0; i--) {
+      if (day0 + slots[i].m * 60 < t0s) { baseSp = slots[i].sp; break; }
+    }
+    if (baseSp === null) baseSp = slots[slots.length - 1].sp; // t0 before today's first slot
+    const events = [];
     for (let k = 0; k <= 2; k++) {
       const m0 = localMidnight(day0 + k * 86400); // re-derive: DST-safe
-      const dStart = Math.max(m0, t0s), dEnd = Math.min(m0 + 86400, t1s);
-      if (dEnd <= dStart) continue;
       for (const [a, b, sp] of segs) {
-        const s = Math.max(dStart, m0 + a * 60);
-        const e = Math.min(dEnd, m0 + b * 60);
-        if (e <= s) continue;
-        ctx.fillStyle = sp >= 40 ? "rgba(245, 158, 11, 0.30)" : "rgba(96, 165, 250, 0.24)";
-        ctx.fillRect(x(s), stripY, x(e) - x(s), stripH);
-      }
-      if (m0 > t0s && m0 < t1s) { // day separator
-        ctx.strokeStyle = "rgba(255,255,255,0.18)";
-        ctx.beginPath();
-        ctx.moveTo(x(m0), stripY - 1);
-        ctx.lineTo(x(m0), stripY + stripH + 1);
-        ctx.stroke();
+        const t = m0 + a * 60;
+        if (t > t0s && t < t1s) events.push([t, sp]);
       }
     }
+    events.sort((u, v) => u[0] - v[0]);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, plotH);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(255, 214, 64, 0.85)";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    let cur = baseSp;
+    const cy = (v) => Math.max(padT, Math.min(padT + plotH, y(v)));
+    ctx.moveTo(x(t0s), cy(cur));
+    for (const [t, sp] of events) {
+      ctx.lineTo(x(t), cy(cur));
+      cur = sp;
+      ctx.lineTo(x(t), cy(cur));
+    }
+    ctx.lineTo(x(t1s), cy(cur));
+    ctx.stroke();
+    ctx.restore();
   }
 }
 
