@@ -186,15 +186,35 @@ def all_settings():
 
 # ---------- samples ----------
 
+# State cache for change-only sampling: {(device_id, metric): last value
+# written}. A sample row is only inserted when the value differs from the
+# last one written (strict comparison, no deadband). Starts empty, so the
+# first observation of each (device, metric) always logs; it resets on app
+# restart.
+_change_state = {}
+_change_state_guard = threading.Lock()
+
+
 def record_status(device_id, status):
-    """Extracts sampled metrics from a device status dict and stores them."""
+    """Extracts sampled metrics from a device status dict and stores them.
+
+    Change-only: a (device, metric) sample is written only when its value
+    differs from the last value written, so steady readings produce at most
+    one row per session instead of one per minute.
+    """
     ts = int(time.time())
     rows = []
-    for metric in SAMPLED_METRICS:
-        val = status.get(metric)
-        if isinstance(val, bool):
-            val = 1 if val else 0
-        if isinstance(val, (int, float)):
+    with _change_state_guard:
+        for metric in SAMPLED_METRICS:
+            val = status.get(metric)
+            if isinstance(val, bool):
+                val = 1 if val else 0
+            if not isinstance(val, (int, float)):
+                continue
+            key = (device_id, metric)
+            if _change_state.get(key) == val:
+                continue
+            _change_state[key] = val
             rows.append((ts, device_id, metric, float(val)))
     if not rows:
         return
