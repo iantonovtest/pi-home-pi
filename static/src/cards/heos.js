@@ -8,7 +8,7 @@ import { togglePower, applyCommandOptimistic } from "../api.js";
 import { effectiveValue, isApplying } from "../state.js";
 import { applyingDots, soundIcon, playIcon, pauseIcon, stopIcon, nextIcon, prevIcon } from "../icons.js";
 
-const VOLUME_STEP = 5;
+const VOLUME_STEP = 1;
 
 function setVolume(id, level) {
   const clamped = Math.max(0, Math.min(98, level));
