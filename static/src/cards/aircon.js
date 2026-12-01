@@ -72,8 +72,12 @@ export function airconCard(device) {
   // Indoor / outdoor temps and target
   const temps = document.createElement("div");
   temps.className = "sensors";
+  const hum = device.humidityPct;
+  const inPart = hum !== undefined && hum !== null
+    ? `In ${formatTemp(device.indoorTempC)} · ${Math.round(hum)}%`
+    : `In ${formatTemp(device.indoorTempC)}`;
   const parts = [
-    `In ${formatTemp(device.indoorTempC)}`,
+    inPart,
     `Out ${formatTemp(device.outdoorTempC)}`,
     `Set ${formatTemp(targetTemp)}`,
   ];
@@ -202,6 +206,7 @@ export function airconCard(device) {
 function renderExpanded(card, device, detailsToggle) {
   let box = card.querySelector(".expanded-details");
   if (box) box.remove();
+  if (!expandedDetails.has(device.id)) return; // collapsed: nothing to show
 
   const rows = [];
   // Fan direction (0 = swing, 3 = fixed)
