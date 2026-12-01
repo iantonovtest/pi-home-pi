@@ -35,9 +35,10 @@ import json
 import os
 import re
 import sqlite3
+import bisect
 import statistics
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from mcp.server.mcpserver import MCPServer
 
@@ -108,6 +109,31 @@ def _series(conn, device_id, metric, t0, t1):
         (device_id, metric, t0, t1),
     ).fetchall()
     return [(r["ts"], r["value"]) for r in rows]
+
+
+def _on_seconds(series, t0, t1, threshold=0.5):
+    """Seconds during [t0, t1] that the series was >= threshold, using
+    step/last-value interpolation: each sample holds its value until the
+    next sample. Correct for change-only (sparse) rows and for the legacy
+    ~60s-per-row rows alike. State before the first sample is assumed off;
+    the last sample holds until t1."""
+    total = 0.0
+    prev_ts = None
+    prev_v = None
+    for ts, v in series:
+        if prev_ts is not None:
+            lo = max(prev_ts, t0)
+            hi = min(ts, t1)
+            if hi > lo and prev_v >= threshold:
+                total += hi - lo
+        prev_ts = ts
+        prev_v = v
+    if prev_ts is not None:
+        lo = max(prev_ts, t0)
+        hi = t1
+        if hi > lo and prev_v >= threshold:
+            total += hi - lo
+    return total
 
 
 def _bucket_of(ts, bucket_sec):
@@ -507,34 +533,40 @@ def water_heater_report(days: int = 14, heater_wattage: float = None) -> dict:
         power = _series(conn, POWER_DEVICE, POWER_METRIC, t0, now)
     finally:
         conn.close()
-    if len(on) < 10:
+    if len(on) < 2:
         return {"error": f"no water_heater.heaterOn samples in the last {days} days"}
 
-    # time-weighted on-fraction (samples ~60s apart)
-    on_frac = sum(v for _, v in on) / len(on)
-    on_hours = on_frac * days
+    # time-weighted on-fraction (step interpolation: each sample holds its
+    # value until the next; works for change-only rows and legacy 60s rows)
+    on_sec = _on_seconds(on, t0, now)
+    on_frac = on_sec / max(now - t0, 1)
+    on_hours = on_sec / 3600.0
 
-    # cycles
+    # cycles (time-weighted: an on-run lasts from its first on sample until
+    # the next off sample, so sparse change-only rows measure true length)
     cycles = 0
     cycle_lens = []
-    cur_len = 0
-    for _, v in on:
+    run_start = None
+    for ts, v in on:
         if v >= 0.5:
-            cur_len += 1
-        elif cur_len:
-            cycles += 1
-            cycle_lens.append(cur_len)
-            cur_len = 0
-    if cur_len:
-        cycles += 1
-        cycle_lens.append(cur_len)
+            if run_start is None:
+                run_start = ts
+        elif run_start is not None:
+            cycle_lens.append(ts - run_start)
+            run_start = None
+    if run_start is not None:
+        cycle_lens.append(now - run_start)
+    cycles = len(cycle_lens)
 
     duty_on = [v for _, v in duty if v is not None]
     temps = [v for _, v in temp if v is not None]
     setpoint_now = setpt[-1][1] if setpt else None
-    above = 0
+    above = 0.0
     if temps and setpoint_now is not None:
-        above = sum(1 for v in temps if v >= setpoint_now) / len(temps) * 100
+        above = _on_seconds(
+            [(ts, 1.0 if v >= setpoint_now else 0.0) for ts, v in temp if v is not None],
+            t0, now,
+        ) / max(now - t0, 1) * 100
 
     # inferred draw: 15-min buckets, last heaterOn sample in bucket decides
     last_on_per_bucket: dict[int, float] = {}
@@ -552,34 +584,44 @@ def water_heater_report(days: int = 14, heater_wattage: float = None) -> dict:
 
     est_kwh = est_cost = None
     if heater_wattage and heater_wattage > 0:
-        # energy = wattage * duty fraction, tariff-weighted per sample
-        dt = 60.0
-        # heaterOn is the actual element state (the 60s sampler catches the
-        # PWM on-phase with probability = duty, so ON-samples already
-        # represent true element-on time at full wattage - no extra
-        # duty multiplier; pwmDutyPct is a constant control parameter).
+        # energy = wattage * on-time, tariff-weighted per on-segment.
+        # heaterOn is the actual element state; each sample holds its value
+        # until the next (step), so sparse change-only rows still measure
+        # true element-on time at full wattage.
         kwh = 0.0
         cost = 0.0
-        for ts, v in on:
+        for i, (ts, v) in enumerate(on):
             if v < 0.5:
                 continue
-            sample_kwh = heater_wattage * dt / 3_600_000.0
+            seg = min(on[i + 1][0] if i + 1 < len(on) else now, now) - max(ts, t0)
+            if seg <= 0:
+                continue
+            sample_kwh = heater_wattage * seg / 3_600_000.0
             kwh += sample_kwh
             cost += sample_kwh * (DAY_RATE_EUR_PER_KWH if _is_day_tariff(ts) else NIGHT_RATE_EUR_PER_KWH)
         est_kwh = round(kwh, 2)
         est_cost = round(cost, 2)
 
-    per_day: dict[str, list] = {}
     duty_by_day: dict[str, list] = {}
-    for ts, v in on:
-        per_day.setdefault(_local_date(ts), []).append(v)
     for ts, v in duty:
         if v is not None:
             duty_by_day.setdefault(_local_date(ts), []).append(v)
+    # on-hours per local day: step-interpolated on-seconds within each
+    # local-day window (catches short on-runs the 15-min bucketing missed)
+    per_day_secs: dict[str, float] = {}
+    _d = datetime.fromtimestamp(t0).replace(hour=0, minute=0, second=0, microsecond=0)
+    while True:
+        _day = _d.strftime("%Y-%m-%d")
+        _start = int(_d.timestamp())
+        _d = _d + timedelta(days=1)
+        _end = int(_d.timestamp())
+        if _start >= now:
+            break
+        per_day_secs[_day] = _on_seconds(on, max(_start, t0), min(_end, now))
     perDay = [
-        {"date": d, "onHours": round(sum(vals) * 60 / 3600, 2),
+        {"date": d, "onHours": round(per_day_secs.get(d, 0.0) / 3600.0, 2),
          "avgDutyPct": round(sum(duty_by_day[d]) / len(duty_by_day[d]), 1) if d in duty_by_day else None}
-        for d, vals in sorted(per_day.items())
+        for d in sorted(set(list(per_day_secs) + list(duty_by_day)))
     ]
 
     return {
@@ -589,7 +631,7 @@ def water_heater_report(days: int = 14, heater_wattage: float = None) -> dict:
         "onHours": round(on_hours, 1),
         "avgDutyPct": round(statistics.mean(duty_on), 1) if duty_on else None,
         "cycles": cycles,
-        "avgCycleMin": round(statistics.mean(cycle_lens), 1) if cycle_lens else None,
+        "avgCycleMin": round(statistics.mean(cycle_lens) / 60.0, 1) if cycle_lens else None,
         "tank": {
             "minC": round(min(temps), 1) if temps else None,
             "avgC": round(statistics.mean(temps), 1) if temps else None,
@@ -650,13 +692,15 @@ def ac_report(days: int = 7) -> dict:
     units = {}
     for d in AC_IDS:
         dd = data[d]
-        on_vals = [v for _, v in dd["on"] if v is not None]
+        on_series = [(ts, v) for ts, v in dd["on"] if v is not None]
+        on_sec = _on_seconds(on_series, t0, now)
+        on_vals = [v for _, v in on_series]
         indoor = [v for _, v in dd["indoor"] if v is not None]
         outdoor = [v for _, v in dd["outdoor"] if v is not None]
         targets = [v for _, v in dd["target"] if v is not None]
         units[d] = {
-            "onPct": round(sum(on_vals) / len(on_vals) * 100, 1) if on_vals else None,
-            "onHours": round(sum(on_vals) * 60 / 3600, 1) if on_vals else None,
+            "onPct": round(on_sec / max(now - t0, 1) * 100, 1) if on_vals else None,
+            "onHours": round(on_sec / 3600.0, 1) if on_vals else None,
             "indoor": {
                 "avgC": round(statistics.mean(indoor), 1) if indoor else None,
                 "minC": round(min(indoor), 1) if indoor else None,
