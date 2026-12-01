@@ -8,10 +8,17 @@ import { applyingDots, heatIcon } from "../icons.js";
 import { formatDuration } from "../utils.js";
 
 const CHART_W = 600;
-const CHART_H = 130;
+const CHART_H = 160;
 const DAY_MS = 24 * 3600 * 1000;
 
-function drawChart(canvas, history) {
+// Local-midnight (seconds) of the day containing `sec` — DST-safe.
+function localMidnight(sec) {
+  const d = new Date(sec * 1000);
+  d.setHours(0, 0, 0, 0);
+  return Math.floor(d.getTime() / 1000);
+}
+
+function drawChart(canvas, history, onRuns, schedule) {
   const ctx = canvas.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
   canvas.width = CHART_W * dpr;
@@ -20,7 +27,7 @@ function drawChart(canvas, history) {
   ctx.clearRect(0, 0, CHART_W, CHART_H);
   ctx.font = "10px sans-serif";
 
-  const padL = 32, padR = 10, padT = 12, padB = 18;
+  const padL = 32, padR = 10, padT = 12, padB = 26;
   const plotW = CHART_W - padL - padR;
   const plotH = CHART_H - padT - padB;
 
@@ -70,10 +77,20 @@ function drawChart(canvas, history) {
     ctx.fillText(`${d.getHours().toString().padStart(2, "0")}:00`, x(t), CHART_H - 5);
   }
 
-  // Heating-on background bands.
+  // Heating-on background bands. With change-only storage the on-state only
+  // exists on transition timestamps, so it is rendered from explicit
+  // [start, end] run intervals; fall back to per-point ticks for old data.
   ctx.fillStyle = "rgba(255, 112, 67, 0.16)";
-  for (const p of pts) {
-    if (p.on) ctx.fillRect(Math.max(padL, x(p.t)), padT, 2.2, plotH);
+  if (Array.isArray(onRuns) && onRuns.length) {
+    for (const [s, e] of onRuns) {
+      const x0 = Math.max(padL, x(s));
+      const x1 = Math.min(CHART_W - padR, x(e));
+      if (x1 > x0) ctx.fillRect(x0, padT, x1 - x0, plotH);
+    }
+  } else {
+    for (const p of pts) {
+      if (p.on) ctx.fillRect(Math.max(padL, x(p.t)), padT, 2.2, plotH);
+    }
   }
 
   // Setpoint line (dashed amber).
@@ -101,25 +118,65 @@ function drawChart(canvas, history) {
     else ctx.lineTo(x(p.t), y(p.temp));
   }
   ctx.stroke();
+
+  // Schedule strip: one row per day under the plot, split at slot
+  // boundaries; each segment colored by the setpoint that slot applies
+  // (warm = heating, blue = eco). A slot set at H:M holds until the next
+  // enabled slot, wrapping at midnight.
+  const slots = (schedule || []).filter((s) => s.enabled)
+    .map((s) => ({ m: s.hour * 60 + s.minute, sp: s.setpoint }))
+    .sort((a, b) => a.m - b.m);
+  if (slots.length > 0) {
+    const segs = [[0, slots[0].m, slots[slots.length - 1].sp]]; // pre-midnight: last slot of prev day
+    for (let i = 0; i < slots.length; i++) {
+      const end = i + 1 < slots.length ? slots[i + 1].m : 1440;
+      segs.push([slots[i].m, end, slots[i].sp]);
+    }
+    const stripY = padT + plotH + 4;
+    const stripH = 9;
+    const t0s = t0 / 1000, t1s = t0s + 86400;
+    const day0 = localMidnight(t0s);
+    for (let k = 0; k <= 2; k++) {
+      const m0 = localMidnight(day0 + k * 86400); // re-derive: DST-safe
+      const dStart = Math.max(m0, t0s), dEnd = Math.min(m0 + 86400, t1s);
+      if (dEnd <= dStart) continue;
+      for (const [a, b, sp] of segs) {
+        const s = Math.max(dStart, m0 + a * 60);
+        const e = Math.min(dEnd, m0 + b * 60);
+        if (e <= s) continue;
+        ctx.fillStyle = sp >= 40 ? "rgba(245, 158, 11, 0.30)" : "rgba(96, 165, 250, 0.24)";
+        ctx.fillRect(x(s), stripY, x(e) - x(s), stripH);
+      }
+      if (m0 > t0s && m0 < t1s) { // day separator
+        ctx.strokeStyle = "rgba(255,255,255,0.18)";
+        ctx.beginPath();
+        ctx.moveTo(x(m0), stripY - 1);
+        ctx.lineTo(x(m0), stripY + stripH + 1);
+        ctx.stroke();
+      }
+    }
+  }
 }
 
 // Module-level history cache so the 5 s poll's card rebuild can paint the
 // chart synchronously (no blank-canvas flash), while the data itself is
-// re-fetched at most once per HISTORY_TTL_MS.
+// re-fetched at most once per HISTORY_TTL_MS. Schedule comes from the
+// (fresh, 5 s-polled) device status, not the 1-min history fetch.
 const HISTORY_TTL_MS = 60 * 1000;
-const historyCache = new Map(); // deviceId -> { fetchedAt, points }
+const historyCache = new Map(); // deviceId -> { fetchedAt, points, onRuns }
 
-function refreshHistory(deviceId, canvas) {
+function refreshHistory(deviceId, canvas, schedule) {
   const cached = historyCache.get(deviceId);
   // Paint whatever we have right now, synchronously.
-  drawChart(canvas, cached ? cached.points : []);
+  drawChart(canvas, cached ? cached.points : [], cached ? cached.onRuns : [], schedule);
   if (cached && Date.now() - cached.fetchedAt < HISTORY_TTL_MS) return;
   fetch(`/api/devices/${deviceId}/waterheater/history`, { cache: "no-store" })
     .then((r) => r.json())
     .then((data) => {
       const points = data.history || [];
-      historyCache.set(deviceId, { fetchedAt: Date.now(), points });
-      if (canvas.isConnected) drawChart(canvas, points);
+      const onRuns = data.onRuns || [];
+      historyCache.set(deviceId, { fetchedAt: Date.now(), points, onRuns });
+      if (canvas.isConnected) drawChart(canvas, points, onRuns, schedule);
     })
     .catch(() => {});
 }
@@ -131,7 +188,11 @@ export function waterHeaterCard(device) {
   // Optimistic-aware values
   const enabled = effectiveValue(device, "enabled");
   const setpoint = effectiveValue(device, "setpoint");
-  const mode = effectiveValue(device, "mode");
+  // Auto/Manual really means "schedule on/off" on the controller: schedule
+  // enabled → the slot setpoints govern (AUTO); disabled → the manual
+  // setpoint governs directly (MANUAL).
+  const scheduleOn = effectiveValue(device, "useSchedule");
+  const mode = scheduleOn ? "auto" : "manual";
   const pwmEnabled = effectiveValue(device, "pwmEnabled");
 
   const header = document.createElement("div");
@@ -171,12 +232,39 @@ export function waterHeaterCard(device) {
   const parts = [];
   parts.push(`Now ${typeof curTemp === "number" ? curTemp.toFixed(1) : "--"}°C`);
   parts.push(`Set ${setpoint !== undefined ? setpoint.toFixed(1) : "--"}°C`);
+  // When the schedule is active its slot setpoint governs — show it, it is
+  // why the heater is (not) firing while "Set" reads the manual value.
+  if (device.useSchedule && typeof device.effSetpoint === "number" && device.effSetpoint !== setpoint) {
+    parts.push(`sched ${device.effSetpoint.toFixed(1)}°C`);
+  }
   if (device.heaterOn) {
     parts.push("Heating");
     if (device.heatingSinceSec !== undefined) parts.push(`(${formatDuration(device.heatingSinceSec)})`);
   }
   sensors.textContent = parts.join("  •  ");
   card.appendChild(sensors);
+
+  // Schedule slots from the controller (cached 10 min server-side); the
+  // active slot is highlighted.
+  const slots = (device.schedule || []).filter((s) => s.enabled);
+  if (slots.length) {
+    const row = document.createElement("div");
+    row.className = "sched-row";
+    const lbl = document.createElement("span");
+    lbl.className = "sched-lbl";
+    lbl.textContent = "Schedule";
+    row.appendChild(lbl);
+    const activeIdx = device.useSchedule ? device.activeSlot : null;
+    const byTime = [...slots].sort((a, b) => (a.hour * 60 + a.minute) - (b.hour * 60 + b.minute));
+    for (const s of byTime) {
+      const chip = document.createElement("span");
+      chip.className = "sched-chip" + (s.i === activeIdx ? " active" : "");
+      chip.textContent =
+        `${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")} → ${Math.round(s.setpoint)}°`;
+      row.appendChild(chip);
+    }
+    card.appendChild(row);
+  }
 
   // 24 h temperature / setpoint / heating chart
   const chart = document.createElement("canvas");
@@ -185,7 +273,7 @@ export function waterHeaterCard(device) {
   const legend = document.createElement("div");
   legend.className = "wh-legend";
   legend.innerHTML =
-    '<span class="lg lg-temp"></span>temp<span class="lg lg-sp"></span>setpoint<span class="lg lg-on"></span>heating';
+    '<span class="lg lg-temp"></span>temp<span class="lg lg-sp"></span>setpoint<span class="lg lg-on"></span>heating<span class="lg lg-sched"></span>schedule';
   card.appendChild(legend);
 
   // Mode: auto / manual
@@ -195,13 +283,13 @@ export function waterHeaterCard(device) {
   autoBtn.textContent = "Auto";
   autoBtn.className = mode === "auto" ? "mode-btn active" : "mode-btn";
   autoBtn.addEventListener("click", () =>
-    applyOptimistic(device.id, "waterheater", { mode: "auto" }, { mode: "auto" })
+    applyOptimistic(device.id, "waterheater", { useSchedule: true }, { useSchedule: true })
   );
   const manualBtn = document.createElement("button");
   manualBtn.textContent = "Manual";
   manualBtn.className = mode === "manual" ? "mode-btn active" : "mode-btn";
   manualBtn.addEventListener("click", () =>
-    applyOptimistic(device.id, "waterheater", { mode: "manual" }, { mode: "manual" })
+    applyOptimistic(device.id, "waterheater", { useSchedule: false }, { useSchedule: false })
   );
   modeRow.appendChild(autoBtn);
   modeRow.appendChild(manualBtn);
@@ -280,7 +368,7 @@ export function waterHeaterCard(device) {
 
   // Paint the chart from the cache (synchronous, no flash) and refresh the
   // underlying data in the background at most once per minute.
-  refreshHistory(device.id, chart);
+  refreshHistory(device.id, chart, device.schedule || []);
 
   return card;
 }

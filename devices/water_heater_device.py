@@ -9,6 +9,8 @@ Config fields (in config.json):
                                  changes via DHCP — see network_scan.py)
 """
 
+import time
+
 import requests
 
 from .base import Device
@@ -37,6 +39,32 @@ class WaterHeaterDevice(Device):
             resp.raise_for_status()
             return resp.json()
         return self.request_with_reresolve(do_request, requests.RequestException)
+
+    # /api/schedule changes only when the user edits it, so it is cached
+    # (10 min) — status() is polled every few seconds.
+    _SCHEDULE_TTL = 600
+
+    def schedule(self):
+        """Efficiency schedule: [{i, active, hour, minute, setpoint, enabled},
+        ...]. Each slot takes effect at hour:minute and holds until the next
+        enabled slot (wrapping at midnight). Empty list on failure — the
+        card hides the schedule UI rather than showing stale slots."""
+        now = time.time()
+        cached = getattr(self, "_sched_cache", None)
+        if cached is not None and now - cached[0] < self._SCHEDULE_TTL:
+            return cached[1]
+        def do_request():
+            resp = requests.get(self.base_url + "/api/schedule", timeout=3)
+            resp.raise_for_status()
+            data = resp.json()
+            return data if isinstance(data, list) else []
+        try:
+            data = self.request_with_reresolve(
+                do_request, (requests.RequestException, ValueError))
+        except (requests.RequestException, ValueError):
+            data = []
+        self._sched_cache = (now, data)
+        return data
 
     def _set(self, **params):
         def do_request():
@@ -121,13 +149,20 @@ class WaterHeaterDevice(Device):
             "safetyTrip": s.get("safetyTrip"),
             "safetyMaxC": s.get("safetyMaxC"),
             "time": s.get("time"),
+            "schedule": self.schedule(),
         })
         return base
 
     def get_history(self):
-        """Reconstructs the chart series (temp, setpoint, heating-on) from the
-        central store's samples over the last 24h.
-        """
+        """Chart series for a card: merged temp/setpoint points plus explicit
+        heater-on run intervals, over the last 24h.
+
+        With change-only storage each metric changes at its own cadence, so
+        rows no longer share timestamps — the points are merged per-timestamp
+        (temp/sp may be null) and the on-state is emitted separately as
+        [start, end] run intervals (onRuns), which the card renders as
+        bands. A per-point on flag would be meaningless for sparse rows
+        (it only exists on the transition timestamps)."""
         if store is None:
             return []
         series = store.get_device_series(self.id, since_seconds=24 * 3600)
@@ -142,7 +177,21 @@ class WaterHeaterDevice(Device):
                 "sp": sps.get(t),
                 "on": 1 if ons.get(t) else 0,
             })
-        return out
+        # On-runs from the heaterOn series alone: state holds from one
+        # transition until the next; a run still open at the latest sample
+        # (heater on right now) closes at "now".
+        on_runs = []
+        start = None
+        for t in sorted(ons):
+            if ons[t]:
+                if start is None:
+                    start = t
+            elif start is not None:
+                on_runs.append([start, t])
+                start = None
+        if start is not None:
+            on_runs.append([start, int(time.time())])
+        return {"history": out, "onRuns": on_runs, "days": 1}
 
     def get_usage_history(self):
         """Fetches the heater's own usage history from the controller.

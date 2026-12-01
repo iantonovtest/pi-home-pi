@@ -690,7 +690,8 @@ def api_waterheater_history(device_id):
         return jsonify({"error": "unknown device"}), 404
     if not hasattr(device, "get_history"):
         return jsonify({"error": "no history"}), 400
-    resp = jsonify({"history": device.get_history()})
+    # get_history() returns {"history": [...], "onRuns": [[start, end], ...], "days": N}.
+    resp = jsonify(device.get_history())
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
