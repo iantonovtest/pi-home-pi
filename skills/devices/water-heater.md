@@ -15,4 +15,6 @@ Controller runs 6 slots (hour, minute, setpoint, enabled). Currently active: 04:
 `mcp_home_control_set_waterheater` - setpoint, eff schedule, pwm. Ask before setting unusual setpoints (safety trip at 75 C).
 
 ## Energy
-estKwh = duty x ~2000 W (rated wattage unconfirmed; inferred draw ~1897 W). Use `mcp_home_db_water_heater_report` (pass heater_wattage to get estKwh).
+ESP tracks element on-seconds itself and reports per-day `{daysAgo, onSeconds, kWh}` via `/api/history` (app exposes it as `get_waterheater_usage` / `GET /api/devices/water_heater/waterheater/usage`). `kWh = onSeconds x elementWatts / 3600` exactly (e.g. 3149 s x 3223 W -> 2.819 kWh, verified 2026-12-01). `elementWatts` (set heater power; live value 3223) comes from the ESP's `/api/status` — it is NOT in the Pi config.json.
+
+**Pitfall (verified 2026-12-01):** onSeconds only accumulates the ON phases of pulsed/PWM operation (pwmOnSec/pwmOffSec = 15/45 s = 25 % duty, constant). Full-power runs (SSR latched, `heaterOn=1`) do NOT tick this counter, so `energyTodayKWh` under-reports: that day the ESP reported 3149 s / 2.819 kWh while the Shelly EM showed roughly ~2x the element contribution (duty heat-ups + four full-power reheat runs after the 06:20 draw). The Shelly EM `power_meter.totalEnergyKwh` is the ground truth; meter-measured element draw: ~0.8-1.0 kW extra at 25 % duty, ~+2.5 kW house load in full-power mode. `mcp_home_db_water_heater_report` is independent of the ESP counter (computed from DB heaterOn/pwmDutyPct/meter samples).
