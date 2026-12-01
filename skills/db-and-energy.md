@@ -35,3 +35,14 @@ estKwh = duty cycle x rated wattage. Rated wattage UNCONFIRMED (2000 W used; inf
 ## Reports: time-weighted (commit 2a9aa2f)
 `agent/db_server.py` computes on-time with step/last-value interpolation via `_on_seconds(series, t0, t1)`: each sample holds its value until the next sample; state before the first sample is assumed off. Correct for sparse change-only rows AND the legacy ~60 s/row history (pre-2026-12-01). onPct / onHours / cycles / avgCycleMin / estKwh / perDay in `water_heater_report` and `ac_report` are all time-weighted. `inferredDrawW` and `avgDutyPct` keep sample/bucket semantics (still valid).
 MCP note: `agent/db_server.py` runs as a long-lived process - after editing it, kill the process(es) (`ps aux | grep db_server`) and the MCP client respawns it with new code.
+
+## History de-duplicated (2026-12-01)
+
+The pre-change-only history (2026-08-26..2026-11-30, ~1 row/min) was
+rewritten in place to change-only format: consecutive duplicate values per
+(device_id, metric) collapsed to one row (same semantics as the store.py
+gate). Result: 3,550,618 -> 582,704 rows; file 261 MiB -> 45 MiB after
+VACUUM. All on-time/duty/energy reports verified unchanged afterwards.
+Full pre-dedup backup kept at /var/tmp/home.db.pre_histdedup (safe to
+delete once confirmed). Note: avgDutyPct is null where the duty metric is
+absent (e.g. Shelly water heater) — expected.
