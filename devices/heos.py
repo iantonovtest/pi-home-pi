@@ -49,6 +49,7 @@ Config fields (in config.json):
 import itertools
 import json
 import socket
+import threading
 import time
 from urllib.parse import urlsplit
 
@@ -76,6 +77,7 @@ class HeosDevice(Device):
         self._rid = itertools.count(1)
         self._pid = None  # numeric player id, resolved lazically
         self._last_avr = {}  # last-known AVR values (fallback when telnet drops)
+        self._avr_lock = threading.Lock()  # serialize AVR telnet round-trips
 
     # ---------- protocol layer ----------
 
@@ -136,19 +138,35 @@ class HeosDevice(Device):
         firmware does not answer (unsupported command). Raises OSError on
         connect failure."""
         host = urlsplit(self.base_url).hostname
-        with socket.create_connection((host, AVR_PORT), timeout=_AVR_TIMEOUT) as sock:
-            sock.sendall(command.encode("ascii") + b"\r")
-            buf = b""
-            try:
-                while b"\r" not in buf:
-                    chunk = sock.recv(512)
-                    if not chunk:
-                        break
-                    buf += chunk
-                    if len(buf) > 4096:
-                        break
-            except socket.timeout:
-                pass
+        # The receiver's telnet server is single-session and keeps buffered
+        # output across connections. The background status poller and the
+        # command handler share this device instance on different threads,
+        # so serialize every AVR round-trip and drain any stale buffered
+        # reply before sending - otherwise one thread can read the other's
+        # response (e.g. a phantom "PWON" while the unit is really in
+        # standby).
+        with self._avr_lock:
+            with socket.create_connection((host, AVR_PORT), timeout=_AVR_TIMEOUT) as sock:
+                # Clear leftover output from earlier/interrupted connections.
+                sock.settimeout(0.15)
+                try:
+                    while sock.recv(4096):
+                        pass
+                except OSError:
+                    pass
+                sock.settimeout(_AVR_TIMEOUT)
+                sock.sendall(command.encode("ascii") + b"\r")
+                buf = b""
+                try:
+                    while b"\r" not in buf:
+                        chunk = sock.recv(512)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if len(buf) > 4096:
+                            break
+                except socket.timeout:
+                    pass
         text = buf.decode("ascii", errors="replace").strip("\r\n")
         return text or None
 
@@ -206,6 +224,63 @@ class HeosDevice(Device):
         _, params = self._call(f"heos://player/get_volume?pid={self._get_pid()}")
         return int(params.get("level", 0))
 
+    def _ensure_power_on(self):
+        """Bring the unit out of standby if needed (idempotent, fast when on).
+
+        PWON is idempotent, but the receiver ignores it during the
+        standby->off transition, so after the first send we re-send until
+        PW? reports ON (up to ~15s)."""
+        def _stable_on():
+            # Two consecutive ON reads filter a single flaky "PWON" blip -
+            # the CEOL telnet occasionally reports a stale ON state on its own.
+            return (self._avr_query("PW?") == "PWON"
+                    and self._avr_query("PW?") == "PWON")
+        if _stable_on():
+            return
+        self._avr("PWON")
+        # Protocol: wait 1s after PWON before the next command.
+        for _ in range(20):
+            time.sleep(1.0)
+            if _stable_on():
+                return
+            self._avr("PWON")
+
+    def _wait_heos_ready(self, timeout=20.0):
+        """After power-on the HEOS network stack takes a few seconds to come
+        up; until then get_players / set_play_state fail with a connect
+        error. Poll until the player list responds and return the pid, or
+        raise the last error if it never does within `timeout` seconds."""
+        last = None
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                return self._get_pid()
+            except Exception as e:  # URLError / OSError / RuntimeError
+                last = e
+                time.sleep(1.0)
+        if last is not None:
+            raise last
+        return self._get_pid()
+
+    def _wait_playing(self, pid, timeout=12.0):
+        """After set_play_state play the state settles over ~2s
+        (stop -> unknown -> play). Poll until it reports play so the
+        command does not report success while the radio is still silent."""
+        deadline = time.time() + timeout
+        last = "stop"
+        while time.time() < deadline:
+            try:
+                _, p = self._call(
+                    f"heos://player/get_play_state?pid={pid}"
+                )
+                last = p.get("state") or last
+                if last == "play":
+                    return last
+            except Exception:
+                pass
+            time.sleep(1.0)
+        return last
+
     def send_command(self, command):
         if command == "VolumeUp":
             self.set_volume(self._get_level() + _RELATIVE_VOLUME_STEP)
@@ -216,15 +291,7 @@ class HeosDevice(Device):
         elif command == "Previous":
             self._call(f"heos://player/play_previous?pid={self._get_pid()}")
         elif command == "PowerOn":
-            self._avr("PWON")
-            # Protocol: wait 1s after PWON. The receiver also ignores PWON
-            # if it is still in a standby->off transition, so re-send until
-            # PW? reports ON (up to ~15s). PWON is idempotent.
-            for _ in range(15):
-                time.sleep(1.0)
-                if self._avr_query("PW?") == "PWON":
-                    break
-                self._avr("PWON")
+            self._ensure_power_on()
         elif command == "PowerOff":
             self._avr("PWSTANDBY")
         elif command == "Mute":
@@ -232,8 +299,30 @@ class HeosDevice(Device):
         elif command == "Unmute":
             self._avr("MUOFF")
         elif command.startswith("Input:"):
-            # e.g. "Input:BD", "Input:AUX1", "Input:NET"
+            # e.g. "Input:BD", "Input:AUX1", "Input:NET". Picking a source
+            # implies the unit should be on, so power it up first (no-op when
+            # already on) - SI X is otherwise ignored while in standby.
+            self._ensure_power_on()
             self._avr("SI" + command[6:])
+            if command == "Input:NET":
+                # Internet radio is the HEOS network source: switching the
+                # input alone yields silence unless HEOS is actually playing,
+                # so start/resume the last HEOS source. Only do this once the
+                # HEOS stack is up (it lags the physical power-on).
+                pid = self._wait_heos_ready()
+                # set_play_state both powers the CEOL on and starts the HEOS
+                # stream, but only once the player is fully up - it lags
+                # power-on by ~10s and a too-early send is silently dropped.
+                # Re-send until it actually reports play.
+                state = "stop"
+                for _attempt in range(3):
+                    self._call(
+                        f"heos://player/set_play_state?pid={pid}&state=play"
+                    )
+                    state = self._wait_playing(pid, timeout=7.0)
+                    if state == "play":
+                        break
+                    time.sleep(2.0)
         elif command.startswith("Volume:"):
             # e.g. "Volume:32" -> absolute AVR master level 00-98
             level = int(command[7:])
