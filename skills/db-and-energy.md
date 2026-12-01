@@ -27,3 +27,11 @@ All three Daikin units share ONE outdoor compressor. `compressorFreq` and `today
 
 ## Water-heater energy
 estKwh = duty cycle x rated wattage. Rated wattage UNCONFIRMED (2000 W used; inferred draw ~1897 W from power-meter delta).
+
+## Sampling: change-only (since 2026-12-01, commit 6094c41)
+`store.py` writes a row only when a metric's value CHANGES from the last stored value (per device+metric; reset on service restart). No deadband, no heartbeat. Steady metrics write ~1 row until they move; fluctuating ones (totalPower, totalEnergyKwh) write every cycle. Row volume down ~86%.
+**Consequence:** row count is NOT time. Never compute on-time/duty by counting rows or assuming 60 s/row.
+
+## Reports: time-weighted (commit 2a9aa2f)
+`agent/db_server.py` computes on-time with step/last-value interpolation via `_on_seconds(series, t0, t1)`: each sample holds its value until the next sample; state before the first sample is assumed off. Correct for sparse change-only rows AND the legacy ~60 s/row history (pre-2026-12-01). onPct / onHours / cycles / avgCycleMin / estKwh / perDay in `water_heater_report` and `ac_report` are all time-weighted. `inferredDrawW` and `avgDutyPct` keep sample/bucket semantics (still valid).
+MCP note: `agent/db_server.py` runs as a long-lived process - after editing it, kill the process(es) (`ps aux | grep db_server`) and the MCP client respawns it with new code.
