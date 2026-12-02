@@ -114,24 +114,36 @@ function drawChart(canvas, history, onRuns, schedule, useSchedule) {
     }
   }
 
-  // Effective setpoint line (dashed amber) — manual mode: the history's
-  // effSetpoint, i.e. the target that actually governed at each moment and,
-  // right now, the manual setpoint. In AUTO (schedule) mode the yellow
-  // dotted step line below shows the governing setpoint instead.
+  // Effective setpoint line (dashed amber) — manual mode only. The
+  // history's effSetpoint is a step series (a point is recorded only when
+  // the setpoint changes), so draw it as a staircase: hold each value
+  // horizontally until the next change, then step. The last value is
+  // extended to the right edge so the current target is visible across the
+  // whole chart. In AUTO (schedule) mode the yellow dotted step line below
+  // shows the governing setpoint instead.
   let started = false;
   if (!useSchedule) {
-    ctx.strokeStyle = "#e0a94a";
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    started = false;
-    for (const p of pts) {
-      if (p.sp === null || p.sp === undefined) { started = false; continue; }
-      if (!started) { ctx.moveTo(x(p.t), y(p.sp)); started = true; }
-      else ctx.lineTo(x(p.t), y(p.sp));
+    const spPts = pts
+      .filter((p) => p.sp !== null && p.sp !== undefined)
+      .map((p) => [p.t, p.sp])
+      .sort((a, b) => a[0] - b[0]);
+    if (spPts.length) {
+      const clampY = (v) => Math.min(Math.max(y(v), padT), padT + plotH);
+      const t1s = t0 / 1000 + DAY_MS / 1000;
+      ctx.strokeStyle = "#e0a94a";
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x(spPts[0][0]), clampY(spPts[0][1]));
+      for (let i = 1; i < spPts.length; i++) {
+        const [t, sp] = spPts[i];
+        ctx.lineTo(x(t), clampY(spPts[i - 1][1])); // hold previous value up to change
+        ctx.lineTo(x(t), clampY(sp)); // step to the new value
+      }
+      ctx.lineTo(x(t1s), clampY(spPts[spPts.length - 1][1])); // extend current value to right edge
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
-    ctx.stroke();
-    ctx.setLineDash([]);
   }
 
   // Temp line (green).
