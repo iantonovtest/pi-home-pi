@@ -4,6 +4,8 @@ Serves a web page listing all devices with on/off toggles, and a small
 JSON API. Automations run in the background via APScheduler.
 """
 
+import os
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -765,6 +767,113 @@ def api_map_calibration(device_id):
     if calibration is None:
         return jsonify({"error": "calibration unavailable"}), 404
     return jsonify({"calibration": calibration})
+
+
+# --- Service ops endpoints: logs + deploy ----------------------------------
+#
+# The ops loop (check logs, deploy from GitHub, restart) used to mean SSH
+# into the Pi from a workstation. These two endpoints expose the same
+# operations over the API so the dashboard, the agent, and any other client
+# can do it without shell access. The unit name and allowed branches are
+# hard-coded on purpose: this is a LAN-only ops tool, and the endpoints
+# should do exactly one documented thing, nothing more.
+
+_OPS_UNIT = "home-control"
+_DEPLOY_ALLOWED_BRANCHES = ("main", "develop")
+_REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _git(args, timeout=60):
+    """Runs a git command in the repo dir; returns (rc, stdout, stderr)."""
+    result = subprocess.run(
+        ["git"] + args, cwd=_REPO_DIR, capture_output=True, text=True, timeout=timeout
+    )
+    return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
+
+
+@app.route("/api/logs", methods=["GET"])
+def api_logs():
+    """Tails the home-control service's systemd journal — the app's print()
+    output, tracebacks, and scheduler output all land there (stdout goes to
+    the journal). `lines` (default 200, max 2000) is how many journal lines
+    to return, oldest first. Use this to debug why a device command or
+    automation misbehaved: the drivers print [device_id] lines for the
+    commands they send.
+    """
+    try:
+        lines = min(max(int(request.args.get("lines", 200)), 1), 2000)
+    except ValueError:
+        return jsonify({"error": "lines must be an integer"}), 400
+    try:
+        result = subprocess.run(
+            ["sudo", "-n", "journalctl", "-u", _OPS_UNIT, "--no-pager", "-n", str(lines)],
+            capture_output=True, text=True, timeout=30,
+        )
+    except Exception as exc:  # noqa: BLE001 - surface the failure verbatim
+        return jsonify({"error": f"journalctl failed: {exc}"}), 500
+    if result.returncode != 0:
+        return jsonify({"error": (result.stderr or "journalctl failed").strip()}), 500
+    log_lines = result.stdout.splitlines()
+    return jsonify({"unit": _OPS_UNIT, "count": len(log_lines), "lines": log_lines})
+
+
+@app.route("/api/deploy", methods=["GET"])
+def api_deploy_status():
+    """Current deployed state: which branch is checked out on the Pi, the
+    short HEAD, the upstream it tracks, and whether the working tree is
+    dirty. Read-only counterpart to POST /api/deploy."""
+    rc, head, err = _git(["rev-parse", "HEAD"])
+    if rc != 0:
+        return jsonify({"error": f"git rev-parse failed: {err}"}), 500
+    rc, short, err = _git(["rev-parse", "--short", "HEAD"])
+    rc, branch, _ = _git(["branch", "--show-current"])
+    rc, dirty, _ = _git(["status", "--porcelain"])
+    return jsonify({
+        "head": head[:12],
+        "headShort": short,
+        "branch": branch or None,
+        "dirty": bool(dirty),
+    })
+
+
+@app.route("/api/deploy", methods=["POST"])
+def api_deploy():
+    """Pulls a branch from GitHub and checks it out on the Pi (resetting the
+    local branch to origin/<branch> — the 'Pi only pulls' side of the
+    PC-push workflow), optionally scheduling a service restart afterwards.
+    Body: {"branch": "main"|"develop", "restart": true|false}. The branch is
+    allow-listed and the checkout always resets to the remote branch, so the
+    endpoint cannot run arbitrary commands.
+    """
+    body = request.get_json(silent=True) or {}
+    branch = body.get("branch")
+    if branch not in _DEPLOY_ALLOWED_BRANCHES:
+        return jsonify({"error": f"branch must be one of {list(_DEPLOY_ALLOWED_BRANCHES)}"}), 400
+    restart = bool(body.get("restart", True))
+
+    rc, _, err = _git(["fetch", "origin"])
+    if rc != 0:
+        return jsonify({"ok": False, "error": f"git fetch failed: {err}"}), 500
+    rc, _, err = _git(["checkout", "-B", branch, f"origin/{branch}"])
+    if rc != 0:
+        return jsonify({"ok": False, "error": f"git checkout failed: {err}"}), 500
+    rc, short, _ = _git(["rev-parse", "--short", "HEAD"])
+
+    restart_state = "none"
+    if restart:
+        # The restart must happen AFTER this response is sent: restarting
+        # the service from inside the request would kill the process before
+        # the client gets an answer. A detached subshell (new session,
+        # re-parented to init) with a short sleep survives the response and
+        # does the restart.
+        subprocess.Popen(
+            ["sh", "-c", "sleep 1; sudo -n systemctl restart " + _OPS_UNIT],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        restart_state = "scheduled"
+    return jsonify({"ok": True, "branch": branch, "head": short, "restart": restart_state})
 
 
 if __name__ == "__main__":

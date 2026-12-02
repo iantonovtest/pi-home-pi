@@ -437,5 +437,29 @@ def scan_network(force: bool = False) -> dict:
     return _with_timestamp(_get("/api/network/scan", params={"force": str(force).lower()}))
 
 
+@server.tool()
+def get_service_logs(lines: int = 200) -> dict:
+    """Tails the home-control service's systemd journal — the app's print()
+    output and tracebacks, oldest line first. Use this to debug why a device
+    command or automation misbehaved: the drivers print [device_id] lines
+    for the commands they send. lines: 1-2000 (default 200).
+    """
+    return _with_timestamp(_get("/api/logs", params={"lines": min(max(int(lines), 1), 2000)}))
+
+
+@server.tool()
+def deploy(branch: str = "main", restart: bool = True) -> dict:
+    """Deploys a branch from GitHub to the Pi: git fetch + checkout -B
+    <branch> origin/<branch>, then (unless restart=False) a service restart
+    ~1 s later, so the response lands before the process goes down.
+    branch: 'main' (release) or 'develop' (test build). Returns the new
+    short HEAD. After restart=True the service needs ~10-20 s to come back
+    (device warm-up); poll list_devices() until it answers again.
+    """
+    if branch not in ("main", "develop"):
+        raise ValueError("branch must be 'main' or 'develop'")
+    return _with_timestamp(_post("/api/deploy", {"branch": branch, "restart": restart}))
+
+
 if __name__ == "__main__":
     server.run()
