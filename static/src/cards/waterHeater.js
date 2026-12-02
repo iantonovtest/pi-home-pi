@@ -18,7 +18,7 @@ function localMidnight(sec) {
   return Math.floor(d.getTime() / 1000);
 }
 
-function drawChart(canvas, history, onRuns, schedule) {
+function drawChart(canvas, history, onRuns, schedule, useSchedule) {
   const ctx = canvas.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
   canvas.width = CHART_W * dpr;
@@ -114,10 +114,12 @@ function drawChart(canvas, history, onRuns, schedule) {
     }
   }
 
-  // Setpoint line (dashed amber) — manual mode only; in schedule mode the
-  // yellow dotted schedule step line shows the governing setpoint instead.
+  // Effective setpoint line (dashed amber) — manual mode: the history's
+  // effSetpoint, i.e. the target that actually governed at each moment and,
+  // right now, the manual setpoint. In AUTO (schedule) mode the yellow
+  // dotted step line below shows the governing setpoint instead.
   let started = false;
-  if ((schedule || []).filter((s) => s.enabled).length === 0) {
+  if (!useSchedule) {
     ctx.strokeStyle = "#e0a94a";
     ctx.setLineDash([4, 3]);
     ctx.lineWidth = 1.4;
@@ -145,13 +147,13 @@ function drawChart(canvas, history, onRuns, schedule) {
   ctx.stroke();
 
   // Schedule: the enabled slots as a yellow dotted step line across the
-  // plot. A slot set at H:M holds until the next enabled slot, wrapping at
-  // midnight; before the first slot of a day the previous day's last slot
-  // governs.
+  // plot — AUTO mode only (the schedule governs then). A slot set at H:M
+  // holds until the next enabled slot, wrapping at midnight; before the
+  // first slot of a day the previous day's last slot governs.
   const slots = (schedule || []).filter((s) => s.enabled)
     .map((s) => ({ m: s.hour * 60 + s.minute, sp: s.setpoint }))
     .sort((a, b) => a.m - b.m);
-  if (slots.length > 0) {
+  if (slots.length > 0 && useSchedule) {
     const t0s = t0 / 1000, t1s = t0s + 86400;
     const day0 = localMidnight(t0s);
     const segs = [[0, slots[0].m, slots[slots.length - 1].sp]]; // pre-midnight: last slot of prev day
@@ -202,10 +204,10 @@ function drawChart(canvas, history, onRuns, schedule) {
 const HISTORY_TTL_MS = 60 * 1000;
 const historyCache = new Map(); // deviceId -> { fetchedAt, points, onRuns }
 
-function refreshHistory(deviceId, canvas, schedule) {
+function refreshHistory(deviceId, canvas, schedule, useSchedule) {
   const cached = historyCache.get(deviceId);
   // Paint whatever we have right now, synchronously.
-  drawChart(canvas, cached ? cached.points : [], cached ? cached.onRuns : [], schedule);
+  drawChart(canvas, cached ? cached.points : [], cached ? cached.onRuns : [], schedule, useSchedule);
   if (cached && Date.now() - cached.fetchedAt < HISTORY_TTL_MS) return;
   fetch(`/api/devices/${deviceId}/waterheater/history`, { cache: "no-store" })
     .then((r) => r.json())
@@ -213,7 +215,7 @@ function refreshHistory(deviceId, canvas, schedule) {
       const points = data.history || [];
       const onRuns = data.onRuns || [];
       historyCache.set(deviceId, { fetchedAt: Date.now(), points, onRuns });
-      if (canvas.isConnected) drawChart(canvas, points, onRuns, schedule);
+      if (canvas.isConnected) drawChart(canvas, points, onRuns, schedule, useSchedule);
     })
     .catch(() => {});
 }
@@ -309,8 +311,14 @@ export function waterHeaterCard(device) {
   card.appendChild(chart);
   const legend = document.createElement("div");
   legend.className = "wh-legend";
+  // Legend: the setpoint line (manual) / schedule line (auto) swap with
+  // mode, so only the governing one is listed.
   legend.innerHTML =
-    '<span class="lg lg-temp"></span>temp<span class="lg lg-sp"></span>setpoint<span class="lg lg-on"></span>heating<span class="lg lg-oninf"></span>heating (inferred)<span class="lg lg-sched"></span>schedule';
+    '<span class="lg lg-temp"></span>temp' +
+    (scheduleOn
+      ? '<span class="lg lg-sched"></span>schedule'
+      : '<span class="lg lg-sp"></span>setpoint') +
+    '<span class="lg lg-on"></span>heating<span class="lg lg-oninf"></span>heating (inferred)';
   card.appendChild(legend);
 
   // Mode: auto / manual
@@ -405,7 +413,7 @@ export function waterHeaterCard(device) {
 
   // Paint the chart from the cache (synchronous, no flash) and refresh the
   // underlying data in the background at most once per minute.
-  refreshHistory(device.id, chart, device.schedule || []);
+  refreshHistory(device.id, chart, device.schedule || [], scheduleOn);
 
   return card;
 }
