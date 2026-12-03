@@ -180,60 +180,39 @@ function renderClimateChart(canvas, legendEl, data) {
     ctx.fillText(`${Math.round(v)}`, 2, y + 3);
   }
 
-  const drawSeries = (series, color, dashed, yMap) => {
-    if (!series || series.length === 0) return;
-    const yFn = yMap || yOf;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = dashed ? 1.5 : 2;
-    if (dashed) ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    let started = false;
-    series.forEach((p) => {
-      if (p.v === null || p.v === undefined) return;
-      const x = xOf(p.t);
-      const y = yFn(p.v);
-      if (!started) {
-        ctx.moveTo(x, y);
-        started = true;
-      } else {
-        ctx.lineTo(x, y);
-      }
-    });
-    ctx.stroke();
-    ctx.setLineDash([]);
-  };
-
-  // Target (setpoint) as a step line. The targetTemp series is change-only —
-  // a row is written only when the value changes — so a plain lineTo would
-  // connect the sparse change-points with long ramps (the same artifact the
-  // water heater setpoint line had). Hold each value flat until the next
-  // change, then step, and extend the last value to the right edge so the
-  // current target is visible up to now.
-  const drawStep = (series, color) => {
+  // Step renderer (hold-last / staircase): hold each sample flat until the
+  // next one arrives, then jump. Used for BOTH the target setpoint and the
+  // measured series (room + bathroom temps, outdoor, compressor). The data is
+  // discrete samples, so connecting them with straight ramps implies smooth
+  // change that never happened; hold-last is the honest rendering. The last
+  // value is extended to the right edge so the most recent reading/target is
+  // visible up to now.
+  const drawStep = (series, color, dashed = false, yMap) => {
     if (!series || series.length === 0) return;
     const pts = series.filter((p) => p.v !== null && p.v !== undefined);
     if (pts.length === 0) return;
+    const yFn = yMap || yOf;
     ctx.strokeStyle = color;
-    ctx.setLineDash([5, 3]);
-    ctx.lineWidth = 1.5;
+    if (dashed) ctx.setLineDash([4, 3]);
+    ctx.lineWidth = dashed ? 1.5 : 2;
     ctx.beginPath();
-    ctx.moveTo(xOf(pts[0].t), yOf(pts[0].v));
+    ctx.moveTo(xOf(pts[0].t), yFn(pts[0].v));
     for (let i = 1; i < pts.length; i++) {
-      ctx.lineTo(xOf(pts[i].t), yOf(pts[i - 1].v)); // hold the previous value
-      ctx.lineTo(xOf(pts[i].t), yOf(pts[i].v)); // step to the new value
+      ctx.lineTo(xOf(pts[i].t), yFn(pts[i - 1].v)); // hold the previous value flat
+      ctx.lineTo(xOf(pts[i].t), yFn(pts[i].v)); // step to the new value
     }
-    ctx.lineTo(xOf(tMax), yOf(pts[pts.length - 1].v)); // extend current value to right edge
+    ctx.lineTo(xOf(tMax), yFn(pts[pts.length - 1].v)); // extend last value to right edge
     ctx.stroke();
     ctx.setLineDash([]);
   };
 
-  rooms.forEach((room, i) => drawSeries(room.series, ROOM_COLORS[i % ROOM_COLORS.length], false));
+  rooms.forEach((room, i) => drawStep(room.series, ROOM_COLORS[i % ROOM_COLORS.length], false));
   // Each room's target: dashed, in the room's own colour, so solid = actual
-  // temperature and dashed = the setpoint that governed it (step function).
-  rooms.forEach((room, i) => drawStep(room.target, ROOM_COLORS[i % ROOM_COLORS.length]));
-  if (bathroom) drawSeries(bathroom.series, BATHROOM_COLOR, false);
-  drawSeries(outdoor, OUTDOOR_COLOR, true);
-  if (hasCompressor) drawSeries(compressor.series, COMPRESSOR_COLOR, false, yOfPct);
+  // temperature and dashed = the setpoint that governed it (both step lines).
+  rooms.forEach((room, i) => drawStep(room.target, ROOM_COLORS[i % ROOM_COLORS.length], true));
+  if (bathroom) drawStep(bathroom.series, BATHROOM_COLOR, false);
+  drawStep(outdoor, OUTDOOR_COLOR, true);
+  if (hasCompressor) drawStep(compressor.series, COMPRESSOR_COLOR, false, yOfPct);
 
   // X axis: hour marks
   ctx.fillStyle = "#888";
