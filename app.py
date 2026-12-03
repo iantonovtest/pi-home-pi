@@ -294,6 +294,9 @@ def api_climate_history():
             "id": device_id,
             "name": device.name,
             "series": store.get_series(device_id, "indoorTempC", since),
+            # change-only step series: the AC target setpoint, for the dashed
+            # per-room target line on the climate chart (see climate.js)
+            "target": store.get_series(device_id, "targetTemp", since),
         })
         if not outdoor_series:
             candidate = store.get_series(device_id, "outdoorTempC", since)

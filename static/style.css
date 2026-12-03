@@ -410,6 +410,7 @@ select {
 .wh-legend .lg-on { background: rgba(255,120,60,0.6); height: 10px; }
 .wh-legend .lg-oninf { background: repeating-linear-gradient(45deg, rgba(255,120,60,0.55) 0 1px, rgba(255,120,60,0.15) 1px 4px); height: 10px; }
 .wh-legend .lg-sched { background: repeating-linear-gradient(90deg, rgba(255,214,64,0.9) 0 5px, transparent 5px 9px); height: 3px; }
+.wh-legend .lg-target { background: repeating-linear-gradient(90deg, #ddd 0 4px, transparent 4px 8px); height: 3px; }
 
 .sched-row {
   display: flex;
