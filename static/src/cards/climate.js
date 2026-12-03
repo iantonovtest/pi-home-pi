@@ -214,12 +214,14 @@ function renderClimateChart(canvas, legendEl, data) {
   drawStep(outdoor, OUTDOOR_COLOR, true);
   if (hasCompressor) drawStep(compressor.series, COMPRESSOR_COLOR, false, yOfPct);
 
-  // X axis: hour marks
+  // X axis: hour marks, labelled with the actual wall-clock hour (HH:00),
+  // matching the water heater chart.
   ctx.fillStyle = "#888";
   for (let h = 0; h <= 24; h += 6) {
     const t = tMin + (h / 24) * (tMax - tMin);
     const x = xOf(t);
-    ctx.fillText(`-${24 - h}h`, x - 8, H - 4);
+    const d = new Date(t * 1000);
+    ctx.fillText(`${d.getHours().toString().padStart(2, "0")}:00`, x - 8, H - 4);
   }
 
   // Right-hand axis labels for the compressor load percentage scale.
