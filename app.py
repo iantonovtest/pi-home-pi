@@ -28,6 +28,19 @@ store.init_db()
 
 devices = load_devices("config.json")
 
+
+@app.after_request
+def no_cache_static(resp):
+    # Personal dev dashboard: never let the browser serve stale JS/CSS after a
+    # deploy. No Cache-Control was ever sent on /static/, so browsers
+    # heuristic-cache the modules and keep rendering the old chart until a
+    # hard refresh. no-store makes every page load fetch the latest files.
+    if request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-store, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["Expires"] = "0"
+    return resp
+
 # Fetching every device's status() is mostly blocking network I/O (HTTP/miIO
 # calls to devices on the LAN), and some devices make several sequential
 # requests internally (e.g. the Daikin units, the TV). Querying them all in
