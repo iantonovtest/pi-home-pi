@@ -138,6 +138,7 @@ function renderWeekly(card, data) {
 }
 
 function metaText(data) {
+  if (data.sessions == null && data.basis === "temp") return "loading…";
   const p = data.policy;
   const base = `boost ${p.boost}\u00b0 (heavy ${p.heavyBoost}\u00b0), eco ${p.eco}\u00b0`;
   if (data.basis === "element") {
@@ -150,7 +151,7 @@ function metaText(data) {
     base;
 }
 
-function renderInto(card, data) {
+function renderInto(card, data, deviceId) {
   card.innerHTML = "";
   card.className = "device-card advanced water-heater-advanced";
 
@@ -175,7 +176,7 @@ function renderInto(card, data) {
     btn.className = "wfa-toggle-btn" + (data.basis === b ? " active" : "");
     btn.textContent = label;
     btn.type = "button";
-    btn.onclick = () => loadFor(card, b);
+    btn.onclick = () => loadFor(card, deviceId, b);
     toggle.appendChild(btn);
   });
   header.appendChild(toggle);
@@ -218,7 +219,7 @@ function loadFor(card, deviceId, basis) {
     .then((r) => r.json())
     .then((data) => {
       weeklyCache[key] = { at: Date.now(), data };
-      if (card.isConnected) renderInto(card, data);
+      if (card.isConnected) renderInto(card, data, deviceId);
     })
     .catch(() => { /* keep current view */ });
 }
@@ -229,7 +230,7 @@ export function waterHeaterAdvancedCard(device) {
 
   const key = deviceId + "|temp"; // default basis
   if (weeklyCache[key] && Date.now() - weeklyCache[key].at < CACHE_TTL_MS) {
-    renderInto(card, weeklyCache[key].data);
+    renderInto(card, weeklyCache[key].data, deviceId);
   } else {
     renderInto(card, {
       basis: "temp", gridKind: "dTC",
@@ -239,7 +240,7 @@ export function waterHeaterAdvancedCard(device) {
       currentSlots: [],
       weekly: Array.from({ length: 7 }, (_, i) => ({
         name: DOW_FULL[i], slots: [] })),
-    });
+    }, deviceId);
     loadFor(card, deviceId, "temp");
   }
   return card;
