@@ -727,20 +727,26 @@ def api_waterheater_usage(device_id):
 
 @app.route("/api/devices/<device_id>/waterheater/weekly", methods=["GET"])
 def api_waterheater_weekly(device_id):
-    """Learned weekly hot-water usage (7x24 on-minutes/occurrence) plus the
-    generated per-weekday schedule from water_heater_weekly. Read-only;
-    30-min server-side cache."""
+    """Learned weekly hot-water usage plus the generated per-weekday
+    schedule from water_heater_weekly. Read-only; 30-min server-side cache.
+
+    ?basis=temp (default) — draw sessions from tank tempC drops
+    (grid = ΔT per occurrence, boost offset from learned reheat rate);
+    ?basis=element — heaterOn on-minutes per occurrence."""
     device = devices.get(device_id)
     if device is None:
         return jsonify({"error": "unknown device"}), 404
     if getattr(device, "card_type", None) != "waterheater":
         return jsonify({"error": "not a water heater"}), 400
+    basis = request.args.get("basis", "temp")
+    if basis not in ("temp", "element"):
+        return jsonify({"error": "basis must be 'temp' or 'element'"}), 400
     try:
         status = device.status()
     except Exception:
         status = {}
     slots = [s for s in (status.get("schedule") or []) if s.get("enabled")]
-    resp = jsonify(water_heater_weekly.weekly_profile(device_id, slots))
+    resp = jsonify(water_heater_weekly.weekly_profile(device_id, slots, basis))
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

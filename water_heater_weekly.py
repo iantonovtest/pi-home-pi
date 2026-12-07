@@ -2,28 +2,49 @@
 
 The ESP controller only supports a fixed 6-slot DAILY schedule (no
 weekday awareness), so this module is the "advanced" layer: it learns the
-hot-water usage pattern from the heaterOn transition history in home.db
-(a 7x24 grid of on-minutes per occurrence, i.e. averaged over all
-occurrences of each weekday) and generates a per-weekday proposed schedule
-that fits the 6-slot controller format, so the user can apply one day's
-slots at a time.
+hot-water usage pattern from home.db history (a 7x24 grid per occurrence,
+i.e. averaged over all occurrences of each weekday) and generates a
+per-weekday proposed schedule that fits the 6-slot controller format, so
+the user can apply one day's slots at a time.
 
-Data basis: heaterOn is change-only stored (a row per state flip). A run
-of on-time is [previous row ts, this row ts] when this row says off; an
-open run (last row is on) closes at "now". Each on-minute is bucketed by
-its local weekday and hour. A tank refire is a proxy for a hot-water draw,
-so on-minutes read as demand; schedule-driven preheats show up too, which
-is fine — the generated schedule simply keeps preheating where it
-already works.
+Two learning bases (the card can switch between them):
+
+basis="temp" (default) — WATER DRAWS.
+  A draw session is detected on the tank tempC series: a drop of at least
+  DROP_MIN_C within 30 min of a local peak. The session is followed until
+  the tank is back within RECOVER_TOL_C of the active setpoint (the
+  effSetpoint/setpoint change-only series define the active target), or
+  6 h max. Each session yields:
+    dT     — peak-to-trough temperature fall, proportional to the volume
+             of hot water drawn
+    recS   — time from trough back to the target (the "time required to
+             reach the target temp"); None when the tank never fell below
+             the target (e.g. during the 12:00 "off" slot at 20 C)
+  The grid is ΔT per occurrence; the learned reheat rate (dT/recS across
+  all sessions) sizes the preheat offset: the boost slot starts
+  (boost setpoint − eco) / rate * PREHEAT_SAFETY minutes before the draw
+  window. This measures actual usage, not element time, so schedule-driven
+  preheats no longer pollute the pattern.
+
+basis="element" — ELEMENT ON-TIME.
+  heaterOn is change-only stored (a row per state flip). A run of
+  on-time is [previous row ts, this row ts] when this row says off; an
+  open run (last row is on) closes at "now". Each on-minute is bucketed
+  by its local weekday and hour. A tank refire is a proxy for a draw, so
+  on-minutes read as demand; schedule-driven preheats show up too, which
+  is fine — the generated schedule simply keeps preheating where it
+  already works.
 
 Setpoint policy (documented in the card):
   baseline / return-to-eco: 45 C (keep-warm)
   boost before a usage window: 55 C, or 60 C for heavy windows
-  (peak hour >= HEAVY_PEAK_MIN minutes of on-time per occurrence).
+  (temp basis: peak hour >= HEAVY_PEAK_DTC C per occurrence;
+   element basis: >= HEAVY_PEAK_MIN minutes per occurrence).
 At most 2 windows per day (1 baseline + 2x boost + 2x eco-return = 5 of
 the 6 available slots).
 """
 
+import bisect
 import datetime
 import threading
 import time
@@ -35,17 +56,44 @@ CACHE_TTL_S = 30 * 60     # grid barely changes inside 30 min
 ECO_SP = 45.0
 BOOST_SP = 55.0
 HEAVY_BOOST_SP = 60.0
-HEAVY_PEAK_MIN = 15.0     # peak hour this big (min/occurrence) -> 60 C boost
 MAX_WINDOWS = 2
-PREHEAT_MIN = 60          # boost starts 1 h before the window begins
+PREHEAT_MIN = 60          # element basis: boost starts 1 h before window
 RETURN_MIN = 60           # back to eco 1 h after the window ends
+HEAVY_PEAK_MIN = 15.0     # element basis: peak hour this big (min/occ) -> 60 C
+
+# temp basis
+DROP_WINDOW_S = 30 * 60   # a draw must start within 30 min of the local peak
+DROP_MIN_C = 2.5          # drop size that counts as a draw session
+SESSION_MAX_S = 6 * 3600  # follow a session for at most 6 h
+RECOVER_TOL_C = 1.0       # recovered = within 1 C of the active setpoint
+MIN_SESSION_DTC = 2.0     # discard sessions that moved less than this
+HEAVY_PEAK_DTC = 8.0      # temp basis: peak hour this big (C/occ) -> 60 C
+PREHEAT_SAFETY = 1.5      # reheat rate is optimistic; add 50% headroom
+PREHEAT_MIN_CLAMP = 30    # ...but never closer than 30 min
+PREHEAT_MAX_CLAMP = 240   # ...nor farther than 4 h (a full preheat day)
+THR_FLOOR_DTC = 2.0       # window threshold floor, C per occurrence
 
 _lock = threading.Lock()
-_cache = {}  # device_id -> (built_at, payload)
+_cache = {}  # (device_id, basis) -> (built_at, payload)
 
 _DOW_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday",
               "Friday", "Saturday", "Sunday"]
 
+
+def _local_dt(ts):
+    return datetime.datetime.fromtimestamp(ts)
+
+
+def _median(xs):
+    if not xs:
+        return 0.0
+    s = sorted(xs)
+    return s[len(s) // 2]
+
+
+# ----------------------------------------------------------------------
+# element basis (heaterOn on-minutes)
+# ----------------------------------------------------------------------
 
 def _on_runs(series, now_ts):
     """Change-only heaterOn series [{t, v}] -> [(start, end)] on-runs."""
@@ -94,9 +142,123 @@ def _build_grid(runs):
     return grid, seen
 
 
-def _windows(values, seen):
-    """Hourly on-minutes/occurrence -> [(start_h, end_h, total, peak_h), ...]
-    best-first. A peak hour is >= max(3 min, 1.5x the non-zero average);
+# ----------------------------------------------------------------------
+# temp basis (draw sessions from tempC drops)
+# ----------------------------------------------------------------------
+
+def _setpoint_line(eff, sp):
+    """Merged effSetpoint/setpoint change-only series -> t -> active target."""
+    pts = sorted((p["t"], p["v"]) for p in list(eff) + list(sp))
+    ts = [p[0] for p in pts]
+    vals = [p[1] for p in pts]
+
+    def fn(t):
+        i = bisect.bisect_right(ts, t) - 1
+        return vals[i] if i >= 0 else 49.0
+    return fn
+
+
+def _draw_sessions(temp, target_fn, now_ts):
+    """tempC [{t, v}] -> draw sessions [{start, dT, recS, dow, hour}].
+
+    A session starts at a local peak and counts as a draw when the tank
+    falls DROP_MIN_C within DROP_WINDOW_S. It is followed to the trough
+    and then until the tank is back within RECOVER_TOL_C of the active
+    setpoint (only if it actually fell below it)."""
+    ts = [p["t"] for p in temp]
+    v = [p["v"] for p in temp]
+    n = len(ts)
+    since = now_ts - WINDOW_DAYS * 86400
+    sessions = []
+    i = 0
+    while i < n - 2:
+        if ts[i] < since:
+            i += 1
+            continue
+        j = min(bisect.bisect_left(ts, ts[i] + DROP_WINDOW_S), n)
+        peak_i = max(range(i, j), key=lambda x: v[x])
+        k = peak_i
+        drop_end = None
+        while k < n and ts[k] - ts[peak_i] <= DROP_WINDOW_S:
+            if v[peak_i] - v[k] >= DROP_MIN_C:
+                drop_end = k
+                break
+            k += 1
+        if drop_end is None:
+            i = max(i + 1, j)
+            continue
+        # Follow the session to the trough, then to recovery.
+        min_i = peak_i
+        rec_i = None
+        below = False
+        x = peak_i
+        while x + 1 < n and ts[x] - ts[peak_i] <= SESSION_MAX_S:
+            x += 1
+            if v[x] < v[min_i]:
+                min_i = x
+            tgt = target_fn(ts[x])
+            if v[x] < tgt - RECOVER_TOL_C:
+                below = True
+            elif below and v[x] >= tgt - RECOVER_TOL_C:
+                rec_i = x
+                break
+        dT = v[peak_i] - v[min_i]
+        if dT >= MIN_SESSION_DTC:
+            t = ts[peak_i]
+            sessions.append({
+                "start": t,
+                "dT": round(dT, 1),
+                "recS": int(ts[rec_i] - ts[min_i]) if rec_i is not None else None,
+                "dow": _local_dt(t).weekday(),
+                "hour": _local_dt(t).hour,
+            })
+        # A new session can only start after this one recovered (or
+        # after its trough if it never did) — this dedupes the stepped
+        # fall of one long shower into a single session.
+        i = (rec_i if rec_i is not None else min_i) + 1
+    return sessions
+
+
+def _temp_grid(sessions, seen):
+    """Sessions -> 7x24 ΔT-per-occurrence grid."""
+    total = [[0.0] * 24 for _ in range(7)]
+    for s in sessions:
+        total[s["dow"]][s["hour"]] += s["dT"]
+    grid = []
+    for dow in range(7):
+        n = seen[dow]
+        grid.append([round(total[dow][h] / n, 2) for h in range(24)]
+                    if n else [0.0] * 24)
+    return grid
+
+
+def _temp_seen(temp, now_ts):
+    """Calendar coverage: distinct local dates with tempC per weekday."""
+    since = now_ts - WINDOW_DAYS * 86400
+    days = [set() for _ in range(7)]
+    for p in temp:
+        if p["t"] >= since:
+            dt = _local_dt(p["t"])
+            days[dt.weekday()].add(dt.date())
+    return [len(s) for s in days]
+
+
+def _reheat_rate(sessions):
+    """Mean reheat rate C/min across sessions that actually reheated."""
+    rates = []
+    for s in sessions:
+        if s["recS"] and s["dT"] >= MIN_SESSION_DTC:
+            rates.append(s["dT"] / (s["recS"] / 60.0))
+    return (sum(rates) / len(rates)) if rates else 0.0
+
+
+# ----------------------------------------------------------------------
+# window detection + slot generation (shared)
+# ----------------------------------------------------------------------
+
+def _windows(values, seen, thr_floor):
+    """Hourly per-occurrence values -> [(start_h, end_h, total, peak_h), ...]
+    best-first. A peak hour is >= max(thr_floor, 1.5x the all-hour average);
     adjacent (and 1-hour-bridged) peak hours merge into a window."""
     if seen < 4:  # not enough weeks of this weekday to trust the pattern
         return []
@@ -110,7 +272,7 @@ def _windows(values, seen):
     # spike must still clear the threshold; a pure mean-nz of the spikes
     # alone would scale with the spike and swallow it.
     mean_all = sum(values) / 24.0
-    thr = max(3.0, 1.5 * mean_all)
+    thr = max(thr_floor, 1.5 * mean_all)
     is_peak = [v >= thr and v >= 0.25 * mx for v in values]
     # Bridge single-hour dips at half threshold between peaks.
     bridged = list(is_peak)
@@ -140,76 +302,151 @@ def _windows(values, seen):
     return windows[:MAX_WINDOWS]
 
 
-def _slots_for_day(values, seen):
+def _preheat_offset_min(boost, rec_rate_cpm):
+    """Minutes before the window the boost must start.
+
+    temp basis: from the learned reheat rate with safety headroom.
+    element basis (no rate): fixed PREHEAT_MIN."""
+    if not rec_rate_cpm:
+        return float(PREHEAT_MIN)
+    mins = PREHEAT_SAFETY * (boost - ECO_SP) / rec_rate_cpm
+    return float(min(max(mins, PREHEAT_MIN_CLAMP), PREHEAT_MAX_CLAMP))
+
+
+def _slots_for_day(values, seen, heavy_peak, rec_rate_cpm, thr_floor):
     """Generated <=6 slots [{hour, minute, setpoint, kind}] for one weekday."""
     slots = [{"hour": 0, "minute": 0, "setpoint": ECO_SP, "kind": "baseline"}]
-    for (s_h, e_h, total, peak_h) in _windows(values, seen):
-        boost = HEAVY_BOOST_SP if values[peak_h] >= HEAVY_PEAK_MIN else BOOST_SP
-        b_min = (s_h * 60 - PREHEAT_MIN) % 1440
-        r_min = ((e_h + 1) * 60 + RETURN_MIN) % 1440
+    for (s_h, e_h, total, peak_h) in _windows(values, seen, thr_floor):
+        boost = HEAVY_BOOST_SP if values[peak_h] >= heavy_peak else BOOST_SP
+        off = _preheat_offset_min(boost, rec_rate_cpm)
+        b_min = int(round((s_h * 60 - off) % 1440))
+        r_min = int(round(((e_h + 1) * 60 + RETURN_MIN) % 1440))
         slots.append({"hour": b_min // 60, "minute": b_min % 60,
                       "setpoint": boost, "kind": "boost"})
         slots.append({"hour": r_min // 60, "minute": r_min % 60,
                       "setpoint": ECO_SP, "kind": "return"})
     # Dedupe same-time slots (a midnight wrap can collide with the
-    # baseline): keep the higher setpoint, merge kind tags.
+    # baseline): keep the higher setpoint.
     by_time = {}
     for s in slots:
         key = (s["hour"], s["minute"])
         if key not in by_time or s["setpoint"] > by_time[key]["setpoint"]:
             by_time[key] = dict(s)
-    out = [by_time[k] for k in sorted(by_time)]
-    # kind is informational for the card; drop it from the controller-
-    # shape so the slots could be applied verbatim.
-    return out
+    return [by_time[k] for k in sorted(by_time)]
 
 
-def weekly_profile(device_id, current_slots=None):
+# ----------------------------------------------------------------------
+# entry point
+# ----------------------------------------------------------------------
+
+def weekly_profile(device_id, current_slots=None, basis="temp"):
     """Learned 7x24 grid + generated weekly schedule (30-min cache).
 
+    basis: "temp" (draw sessions from tempC drops, default) or "element"
+    (heaterOn on-minutes).
     current_slots: enabled slots from the controller (device status),
     echoed back so the card can compare day by day."""
+    if basis not in ("temp", "element"):
+        basis = "temp"
+    key = (device_id, basis)
     with _lock:
-        hit = _cache.get(device_id)
+        hit = _cache.get(key)
         if hit and time.time() - hit[0] < CACHE_TTL_S:
             return hit[1]
 
     now_ts = int(time.time())
-    series = store.get_series(device_id, "heaterOn",
-                              since_seconds=WINDOW_DAYS * 86400)
-    grid, seen = _build_grid(_on_runs(series, now_ts))
+
+    if basis == "element":
+        series = store.get_series(device_id, "heaterOn",
+                                  since_seconds=WINDOW_DAYS * 86400)
+        grid, seen = _build_grid(_on_runs(series, now_ts))
+        sessions = None
+        rate = 0.0
+        heavy = HEAVY_PEAK_MIN
+        thr = 3.0
+        grid_kind = "onMin"
+    else:
+        temp = store.get_series(device_id, "tempC",
+                                since_seconds=WINDOW_DAYS * 86400)
+        target_fn = _setpoint_line(
+            store.get_series(device_id, "effSetpoint",
+                             since_seconds=WINDOW_DAYS * 86400),
+            store.get_series(device_id, "setpoint",
+                             since_seconds=WINDOW_DAYS * 86400))
+        sessions = _draw_sessions(temp, target_fn, now_ts)
+        seen = _temp_seen(temp, now_ts)
+        grid = _temp_grid(sessions, seen)
+        rate = _reheat_rate(sessions)
+        heavy = HEAVY_PEAK_DTC
+        thr = THR_FLOOR_DTC
+        grid_kind = "dTC"
+
+    total_min = [round(sum(row), 1) for row in grid]
+
     weekly = []
     for dow in range(7):
-        slots = _slots_for_day(grid[dow], seen[dow])
-        weekly.append({
+        slots = _slots_for_day(grid[dow], seen[dow], heavy, rate, thr)
+        entry = {
             "dow": dow,
             "name": _DOW_NAMES[dow],
             "seenDays": seen[dow],
-            "totalMin": round(sum(grid[dow]), 1),
+            "totalMin": total_min[dow],
             "slots": slots,
-        })
+        }
+        if sessions is not None:
+            dow_sessions = [s for s in sessions if s["dow"] == dow]
+            recs = [s["recS"] for s in dow_sessions if s["recS"]]
+            entry["draws"] = len(dow_sessions)
+            entry["avgRecMin"] = round(sum(recs) / len(recs) / 60.0) if recs else None
+        weekly.append(entry)
+
+    policy = {
+        "eco": ECO_SP,
+        "boost": BOOST_SP,
+        "heavyBoost": HEAVY_BOOST_SP,
+        "returnMin": RETURN_MIN,
+        "maxWindows": MAX_WINDOWS,
+    }
+    if sessions is None:
+        policy["preheatMin"] = PREHEAT_MIN
+        method = ("On-minutes per occurrence of each weekday, learned from "
+                  f"{WINDOW_DAYS} days of heaterOn history. Windows: hours "
+                  "above max(3 min, 1.5x weekday average). Slots: 00:00 "
+                  "eco baseline, boost 1 h before each of the top-2 "
+                  "windows, eco return 1 h after each window.")
+    else:
+        policy["preheatSafety"] = PREHEAT_SAFETY
+        policy["dropMinC"] = DROP_MIN_C
+        recs = [s["recS"] for s in sessions if s["recS"]]
+        method = ("Draw sessions learned from tank temperature drops of "
+                  f">= {DROP_MIN_C} C within 30 min, over {WINDOW_DAYS} days. "
+                  f"{len(sessions)} sessions; median draw "
+                  f"{_median([s['dT'] for s in sessions]):.1f} C "
+                  "(proportional to volume). Boost offset from the learned "
+                  f"reheat rate ({rate * 10:.1f} C/10 min x "
+                  f"{PREHEAT_SAFETY} safety); slots: 00:00 eco baseline, "
+                  "boost before each of the top-2 draw windows, eco return "
+                  f"{RETURN_MIN} min after each window.")
+
     payload = {
         "deviceId": device_id,
+        "basis": basis,
+        "gridKind": grid_kind,
         "builtAt": now_ts,
         "windowDays": WINDOW_DAYS,
-        "policy": {
-            "eco": ECO_SP,
-            "boost": BOOST_SP,
-            "heavyBoost": HEAVY_BOOST_SP,
-            "preheatMin": PREHEAT_MIN,
-            "returnMin": RETURN_MIN,
-            "maxWindows": MAX_WINDOWS,
-        },
+        "policy": policy,
         "grid": grid,
         "dowSeen": seen,
         "currentSlots": current_slots or [],
         "weekly": weekly,
-        "method": ("On-minutes per occurrence of each weekday, learned from "
-                   f"{WINDOW_DAYS} days of heaterOn history. Windows: hours "
-                   "above max(3 min, 1.5x weekday average). Slots: 00:00 "
-                   "eco baseline, boost 1 h before each of the top-2 "
-                   "windows, eco return 1 h after each window."),
+        "method": method,
     }
+    if sessions is not None:
+        payload["sessions"] = len(sessions)
+        payload["sessionsPerDay"] = round(len(sessions) / max(WINDOW_DAYS, 1), 2)
+        payload["reheatRateCPM"] = round(rate, 3)
+        payload["avgRecoveryMin"] = round(sum(recs) / len(recs) / 60.0) if recs else None
+        payload["recoveredSessions"] = len(recs)
     with _lock:
-        _cache[device_id] = (time.time(), payload)
+        _cache[key] = (time.time(), payload)
     return payload

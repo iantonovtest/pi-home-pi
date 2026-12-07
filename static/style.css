@@ -885,3 +885,34 @@ select {
   font-size: 0.75rem;
   color: #777;
 }
+.wfa-toggle {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+}
+.wfa-toggle-btn {
+  font-size: 0.7rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid #444;
+  background: transparent;
+  color: #999;
+  cursor: pointer;
+}
+.wfa-toggle-btn:hover {
+  border-color: #e0a94a;
+  color: #e8c98a;
+}
+.wfa-toggle-btn.active {
+  background: rgba(224,169,74,0.14);
+  border-color: rgba(224,169,74,0.45);
+  color: #e8c98a;
+}
+.wfa-drawstat {
+  flex-basis: 100%;
+  margin-left: 0.2rem;
+  font-size: 0.7rem;
+}
+.wfa-method {
+  line-height: 1.35;
+}
