@@ -221,9 +221,17 @@ input:checked + .slider:before {
   gap: 0.6rem;
 }
 
+.lp-gauges {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
 .lp-gauge {
   position: relative;
-  max-width: 300px;
+  flex: 1 1 150px;
+  max-width: 320px;
   margin: 0 auto;
 }
 
@@ -236,6 +244,10 @@ input:checked + .slider:before {
 .lp-arc {
   transition: stroke-dasharray 1s ease;
   filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.45));
+}
+
+.lp-arc.lp-glow-blue {
+  filter: drop-shadow(0 0 5px rgba(96, 165, 250, 0.45));
 }
 
 .lp-scale-label {
@@ -254,7 +266,7 @@ input:checked + .slider:before {
 }
 
 .lp-value {
-  font-size: 2.1rem;
+  font-size: 1.9rem;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
