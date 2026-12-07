@@ -1,5 +1,3 @@
-import { api } from "../api.js";
-
 // Water Heater Advanced — learned weekly hot-water usage + generated
 // weekly schedule. Server endpoint does the heavy lifting (7x24 on-minute
 // grid from ~12 weeks of heaterOn history, then per-weekday slot
@@ -173,7 +171,8 @@ export function waterHeaterAdvancedCard(device) {
       weekly: Array.from({ length: 7 }, (_, i) => ({
         name: DOW_FULL[i], slots: [] })),
     });
-    api(`/api/devices/${device.id}/waterheater/weekly`)
+    fetch(`/api/devices/${device.id}/waterheater/weekly`, { cache: "no-store" })
+      .then((r) => r.json())
       .then((data) => {
         weeklyCache = { at: Date.now(), data };
         draw(data);
