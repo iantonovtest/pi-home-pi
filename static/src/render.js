@@ -4,6 +4,7 @@
 import { fetchDevices, reconcileDevice } from "./api.js";
 import { deviceCard } from "./cards/index.js";
 import { climateCard } from "./cards/climate.js";
+import { livePowerCard } from "./cards/livePower.js";
 import { uiState, pendingChanges, pendingTs } from "./state.js";
 
 // Renders are serialized: render() is async (it fetches before painting), and
@@ -58,8 +59,9 @@ export async function render() {
     const deviceMap = new Map(devices.map((d) => [d.id, d]));
     ordered.forEach((d) => container.appendChild(deviceCard(d, deviceMap)));
 
-    // Climate overview isn't tied to a single device, so it's appended
-    // directly here rather than going through the per-device dispatcher.
+    // Live Power (whole-home gauge) isn't tied to a single device either, so
+    // it's appended directly here, same as the climate overview.
+    container.appendChild(livePowerCard(deviceMap));
     container.appendChild(climateCard());
   } finally {
     renderInFlight = false;

@@ -214,6 +214,123 @@ input:checked + .slider:before {
   50% { opacity: 0.3; }
 }
 
+/* ---- Live Power card (whole-home gauge + running appliances) ---- */
+.live-power-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6rem;
+}
+
+.lp-gauge {
+  position: relative;
+  max-width: 300px;
+  margin: 0 auto;
+}
+
+.lp-gauge svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.lp-arc {
+  transition: stroke-dasharray 1s ease;
+  filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.45));
+}
+
+.lp-scale-label {
+  fill: #888;
+  font-size: 11px;
+}
+
+.lp-readout {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 56%;
+  text-align: center;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.lp-value {
+  font-size: 2.1rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-unit {
+  font-size: 0.85rem;
+  opacity: 0.7;
+  margin-left: 0.2rem;
+}
+
+.lp-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  opacity: 0.75;
+  margin-top: -0.3rem;
+}
+
+.lp-trend.up { color: #fbbf24; opacity: 1; }
+.lp-trend.down { color: #4ade80; opacity: 1; }
+
+.lp-running {
+  border-top: 1px solid #3a3a3a;
+  padding-top: 0.6rem;
+}
+
+.lp-running-title {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.7;
+  margin-bottom: 0.45rem;
+}
+
+.lp-running-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+}
+
+.lp-running-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.lp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  flex-shrink: 0;
+  animation: lp-pulse 2s ease-in-out infinite;
+}
+
+@keyframes lp-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(74, 222, 128, 0); }
+}
+
+.lp-tag {
+  margin-left: auto;
+  font-size: 0.68rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: #232323;
+  border: 1px solid #3a3a3a;
+  opacity: 0.8;
+}
+
 .controls-row {
   display: flex;
   align-items: center;
