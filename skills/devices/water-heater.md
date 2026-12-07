@@ -11,6 +11,9 @@ Controller runs 6 slots (hour, minute, setpoint, enabled). Currently active: 04:
 ## Dashboard graph
 24 h chart: temp line, dashed setpoint, orange bands = heater-on intervals from `onRuns` (explicit [start,end,inferred?] triples; inferred=1 is rendered hatched = the controller heaterOn flag missed the run, detected from the tempC series via _infer_heater_runs() (rising >= 1.2 C per 10 min, sustained total >= 3 C, no overlap with a recorded run; seen 2026-12-01: 04:00 and 23:30 slot heat-ups never toggled the flag) — change-only storage means per-point `on` flags are sparse), schedule = yellow dotted step line across the plot (a slot set at H:M holds until the next enabled slot, wrapping at midnight; before the first slot of a day the previous day’s last slot governs; the amber dashed setpoint line is manual-mode only). `get_history()` returns `{history, onRuns, days}`; app.py history endpoint returns it unwrapped.
 
+## Weekly learned schedule (2026-12-07)
+`water_heater_weekly.py` + `GET /api/devices/water_heater/waterheater/weekly` (30-min server cache; response: `grid` 7x24, `dowSeen`, `weekly[].slots`, `currentSlots`). Learns per-occurrence on-minutes per weekday from ~84 days of `heaterOn` transitions, then generates per-weekday slot sets (baseline 45° + boost 55° / heavy 60° ≥15 min/occ peak + return 45°, max 6 slots, window = peak hours ± bridging). The ESP controller has NO weekday awareness — the card shows one weekday at a time to apply; a `▲` marks a day whose generated slots differ from the live controller schedule. Card: `static/src/cards/waterHeaterAdvanced.js` (raw `fetch`, 10-min client cache; `api.js` has no generic `api()` — use raw fetch), rendered by `render.js` directly under the `waterheater` card; CSS classes `.water-heater-advanced` / `.wfa-*` in `style.css`.
+
 ## Control
 `mcp_home_control_set_waterheater` - setpoint, eff schedule, pwm. Ask before setting unusual setpoints (safety trip at 75 C).
 
