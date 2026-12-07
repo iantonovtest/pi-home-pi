@@ -39,7 +39,7 @@ function fanDirLabel(v) {
   return String(v);
 }
 
-export function airconCard(device, deviceMap) {
+export function airconCard(device) {
   const card = document.createElement("div");
   card.className = "device-card advanced";
 
@@ -51,18 +51,12 @@ export function airconCard(device, deviceMap) {
   const fanRate = effectiveValue(device, "fanRate");
   const fanDir = effectiveValue(device, "fanDir");
 
-  // Daikin multi-split: one shared outdoor compressor, so this unit being ON
-  // in a different mode than another ON unit makes the system raise device
-  // error 10000. Flash this unit's active mode button while that's the case
-  // (the whole mismatched set flashes) until the modes match again.
-  const inModeConflict = !!on &&
-    mode !== undefined &&
-    [...(deviceMap || new Map()).values()].some((other) =>
-      other.cardType === "aircon" && other.id !== device.id &&
-      effectiveValue(other, "on") &&
-      effectiveValue(other, "mode") !== undefined &&
-      effectiveValue(other, "mode") !== mode
-    );
+  // Multi-split mode conflict: when this unit runs in a mode the shared
+  // outdoor system can't combine with the other units, the device itself
+  // reports err 10000 (official Daikin "incompatible operation modes").
+  // While the device reports it, flash the active mode button — only on the
+  // unit that has the error.
+  const inModeConflict = String(device.errorCode) === "10000";
 
   // Header: name + applying indicator (while a change is landing) + power switch
   const header = document.createElement("div");

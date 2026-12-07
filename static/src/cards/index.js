@@ -9,7 +9,7 @@ import { heosCard } from "./heos.js";
 import { simpleCard, advancedCard } from "./simple.js";
 
 export function deviceCard(device, deviceMap) {
-  if (device.cardType === "aircon") return airconCard(device, deviceMap);
+  if (device.cardType === "aircon") return airconCard(device);
   if (device.cardType === "tv") return tvCard(device);
   if (device.cardType === "airpurifier") return airPurifierCard(device);
   if (device.cardType === "vacuum") return vacuumCard(device);
