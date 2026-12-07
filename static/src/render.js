@@ -5,6 +5,7 @@ import { fetchDevices, reconcileDevice } from "./api.js";
 import { deviceCard } from "./cards/index.js";
 import { climateCard } from "./cards/climate.js";
 import { livePowerCard } from "./cards/livePower.js";
+import { waterHeaterAdvancedCard } from "./cards/waterHeaterAdvanced.js";
 import { uiState, pendingChanges, pendingTs } from "./state.js";
 
 // Renders are serialized: render() is async (it fetches before painting), and
@@ -57,7 +58,14 @@ export async function render() {
       return rank(a) - rank(b);
     });
     const deviceMap = new Map(devices.map((d) => [d.id, d]));
-    ordered.forEach((d) => container.appendChild(deviceCard(d, deviceMap)));
+    ordered.forEach((d) => {
+      container.appendChild(deviceCard(d, deviceMap));
+      // The advanced water-heater card (learned weekly schedule) sits
+      // right under the regular one.
+      if (d.cardType === "waterheater") {
+        container.appendChild(waterHeaterAdvancedCard(d));
+      }
+    });
 
     // Live Power (whole-home gauge) isn't tied to a single device either, so
     // it's appended directly here, same as the climate overview.

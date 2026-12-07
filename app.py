@@ -21,6 +21,7 @@ from automations import register_all
 from agent.orchestrator import run_agent
 import network_scan
 import store
+import water_heater_weekly
 
 app = Flask(__name__)
 
@@ -722,6 +723,26 @@ def api_waterheater_usage(device_id):
     if not hasattr(device, "get_usage_history"):
         return jsonify({"error": "no usage history"}), 400
     return jsonify({"history": device.get_usage_history()})
+
+
+@app.route("/api/devices/<device_id>/waterheater/weekly", methods=["GET"])
+def api_waterheater_weekly(device_id):
+    """Learned weekly hot-water usage (7x24 on-minutes/occurrence) plus the
+    generated per-weekday schedule from water_heater_weekly. Read-only;
+    30-min server-side cache."""
+    device = devices.get(device_id)
+    if device is None:
+        return jsonify({"error": "unknown device"}), 404
+    if getattr(device, "card_type", None) != "waterheater":
+        return jsonify({"error": "not a water heater"}), 400
+    try:
+        status = device.status()
+    except Exception:
+        status = {}
+    slots = [s for s in (status.get("schedule") or []) if s.get("enabled")]
+    resp = jsonify(water_heater_weekly.weekly_profile(device_id, slots))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _get_vacuum(device_id):
