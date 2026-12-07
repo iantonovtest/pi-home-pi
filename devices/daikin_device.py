@@ -124,10 +124,19 @@ class DaikinDevice(Device):
             "f_dir": current.get("f_dir", "0"),
         }
 
-        # stemp can come back as "M" (not applicable, e.g. in fan/dry mode);
-        # fall back to a sane default so we don't send garbage.
-        if params["stemp"] in ("M", ""):
+        # stemp/shum can come back non-numeric in some modes — "M" in
+        # dry mode, "--" in fan mode. Writing them back verbatim makes the
+        # unit reject the ENTIRE write with ret=PARAM NG (silently breaking
+        # every change out of those modes), so replace any non-numeric
+        # value with a sane default.
+        try:
+            float(params["stemp"])
+        except (TypeError, ValueError):
             params["stemp"] = "25"
+        try:
+            float(params["shum"])
+        except (TypeError, ValueError):
+            params["shum"] = "0"
 
         if pow is not None:
             params["pow"] = "1" if pow else "0"
@@ -141,6 +150,11 @@ class DaikinDevice(Device):
             params["f_dir"] = str(fan_dir)
 
         result = self._get("/aircon/set_control_info", params=params)
+        # The unit answers ret=OK on success and ret=PARAM NG / ret=ERR when
+        # it rejects the write (e.g. a bad parameter). Surface that as an
+        # error instead of silently pretending the change landed.
+        if result.get("ret") != "OK":
+            raise RuntimeError(f"AC {self.id} rejected set_control_info {params}: {result}")
         return result
 
     def turn_on(self):
