@@ -1,9 +1,9 @@
 // "Live Power" system card: a neon gauge of the whole-home instantaneous
-// power draw (Shelly EM), a compressor-load gauge (Daikin outdoor unit, one
-// shared compressor reported as frequency by the primary AC), and the
-// appliances that are running right now. Like the climate overview it isn't
-// tied to a single device, so it's rendered straight from the device map in
-// render.js.
+// power draw (Shelly EM, with a 24 h-average marker), a compressor-load
+// gauge (Daikin outdoor unit, one shared compressor reported as frequency
+// by the primary AC), and the appliances that are running right now. Like
+// the climate overview it isn't tied to a single device, so it's rendered
+// straight from the device map in render.js.
 
 const TYPE_LABELS = {
   aircon: "AC",
@@ -20,6 +20,18 @@ const TYPE_LABELS = {
 // from the old value to the new one instead of jumping.
 let lastPowerPct = 0;
 let lastCompPct = 0;
+// Previously shown numeric readings, so the numbers can tween between polls
+// (the arc transitions are CSS-driven from the pct values above).
+let lastPowerW = null;
+let lastCompHz = 0;
+// Average whole-home power over the last 24 h (watts), fetched from the
+// energy-profile endpoint and cached here so the card can paint it
+// synchronously on every 5s rebuild without re-fetching each time.
+let avg24WCache = null;
+let avg24Inflight = false;
+// Live refs into the current power gauge so a late energy-profile response
+// can move the 24 h marker + label in place (guarded by isConnected).
+let liveAvgRefs = null;
 
 export function livePowerCard(deviceMap) {
   const card = document.createElement("div");
@@ -76,9 +88,10 @@ export function livePowerCard(deviceMap) {
   return card;
 }
 
-// Shared gauge core: builds the 260° arc (track + optional peak tick + value
-// arc + end labels) and an empty centered readout the caller fills in.
-function createGauge({ gradId, stops, peakPct = null, endLabels = ["0", ""], glowClass = "" }) {
+// Shared gauge core: builds the 260° arc (track + optional peak tick +
+// optional 24 h-average tick + value arc + end labels) and an empty centered
+// readout the caller fills in.
+function createGauge({ gradId, stops, peakPct = null, avgPct = null, endLabels = ["0", ""], glowClass = "" }) {
   const wrap = document.createElement("div");
   wrap.className = "lp-gauge";
 
@@ -134,6 +147,26 @@ function createGauge({ gradId, stops, peakPct = null, endLabels = ["0", ""], glo
     svg.appendChild(tick);
   }
 
+  // Optional 24 h-average marker (cyan). Positioned by the caller once data
+  // arrives; starts hidden at 0.
+  let avgTick = null;
+  if (avgPct !== undefined) {
+    const a = from + ((avgPct ?? 0) / 100) * (to - from);
+    const [x1, y1] = pointOnArc(cx, cy, r - 9, a);
+    const [x2, y2] = pointOnArc(cx, cy, r + 9, a);
+    avgTick = document.createElementNS(NS, "line");
+    avgTick.setAttribute("x1", x1);
+    avgTick.setAttribute("y1", y1);
+    avgTick.setAttribute("x2", x2);
+    avgTick.setAttribute("y2", y2);
+    avgTick.setAttribute("stroke", "#67e8f9");
+    avgTick.setAttribute("stroke-width", "2");
+    avgTick.setAttribute("stroke-linecap", "round");
+    avgTick.setAttribute("opacity", avgPct != null ? "0.9" : "0");
+    avgTick.setAttribute("class", "lp-avg-tick");
+    svg.appendChild(avgTick);
+  }
+
   // Value arc: same geometry, but pathLength=100 so stroke-dasharray is a
   // plain percentage, and a CSS transition eases it to the new value.
   const value = document.createElementNS(NS, "path");
@@ -163,7 +196,7 @@ function createGauge({ gradId, stops, peakPct = null, endLabels = ["0", ""], glo
   readout.className = "lp-readout";
   wrap.appendChild(readout);
 
-  return { wrap, svg, value, readout };
+  return { wrap, svg, value, readout, avgTick };
 }
 
 // Mount the arc at fromPct, then move it to toPct — the CSS transition on
@@ -173,6 +206,27 @@ function animateArc(value, svg, fromPct, toPct) {
   // Force the browser to register the initial dasharray before changing it.
   svg.getBoundingClientRect();
   value.setAttribute("stroke-dasharray", `${Math.max(toPct, 0.1)} 100`);
+}
+
+// Smooth number readout: eases the displayed value from `from` to `to` with
+// requestAnimationFrame so the digits glide instead of snapping on each
+// 5s rebuild. Stops cleanly if the node is torn down mid-tween (rebuild).
+const TWEEN_MS = 1100;
+const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+
+function tweenText(valueEl, from, to, fmt) {
+  if (Math.abs(to - from) < 1e-9) {
+    valueEl.textContent = fmt(to);
+    return;
+  }
+  const start = performance.now();
+  const step = (now) => {
+    if (!valueEl.isConnected) return;
+    const t = Math.min(1, (now - start) / TWEEN_MS);
+    valueEl.textContent = fmt(from + (to - from) * easeOutCubic(t));
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 function setReadout(readout, text, unit, color) {
@@ -187,27 +241,38 @@ function setReadout(readout, text, unit, color) {
     readout.appendChild(unitEl);
   }
   readout.style.color = color;
+  return valueEl;
 }
 
 function buildPowerGauge(powerW, maxW, pct, peakW, meter) {
-  const { wrap, svg, value, readout } = createGauge({
+  const avg24W = avg24WCache;
+  const { wrap, svg, value, readout, avgTick } = createGauge({
     gradId: "lpGrad",
     stops: [["0%", "#22d3ee"], ["45%", "#4ade80"], ["75%", "#facc15"], ["100%", "#f87171"]],
     peakPct: (Math.min(peakW, maxW) / maxW) * 100,
+    avgPct: avg24W != null ? Math.min(avg24W / maxW, 1) * 100 : null,
     endLabels: ["0", `${(maxW / 1000).toFixed(0)} kW`],
   });
 
-  setReadout(
+  // Readout: tween the digits from the previously shown value (first mount
+  // glides up from zero); the unit is fixed for the target so it never
+  // flickers W→kW mid-animation.
+  const unit = powerW >= 1000 ? "kW" : "W";
+  const valueEl = setReadout(
     readout,
-    powerW >= 1000 ? (powerW / 1000).toFixed(2) : String(Math.round(powerW)),
-    powerW >= 1000 ? "kW" : "W",
+    unit === "kW" ? (powerW / 1000).toFixed(2) : String(Math.round(powerW)),
+    unit,
     pct < 35 ? "#4ade80" : pct < 70 ? "#fbbf24" : "#f87171"
   );
+  tweenText(valueEl, lastPowerW != null ? lastPowerW : 0, powerW, (v) =>
+    unit === "kW" ? (v / 1000).toFixed(2) : String(Math.round(v))
+  );
+  lastPowerW = powerW;
 
   animateArc(value, svg, lastPowerPct, pct);
   lastPowerPct = pct;
 
-  // Meta row: voltage + 1-hour trend.
+  // Meta row: voltage + 24 h average power (marker color matches the tick).
   const meta = document.createElement("div");
   meta.className = "lp-meta";
   const vol = (meter.channels || [])[0] && (meter.channels || [])[0].voltage;
@@ -215,18 +280,63 @@ function buildPowerGauge(powerW, maxW, pct, peakW, meter) {
   volEl.textContent = vol != null ? `${Math.round(vol)} V` : "";
   meta.appendChild(volEl);
 
-  const first = meter.history && meter.history.length > 1 ? meter.history[0].power : null;
-  const trendEl = document.createElement("span");
-  trendEl.className = "lp-trend";
-  if (first != null) {
-    const delta = Math.round(powerW - first);
-    trendEl.textContent = `${delta >= 0 ? "▲ +" : "▼ "}${delta} W / 1 h`;
-    trendEl.classList.add(delta >= 0 ? "up" : "down");
-  }
-  meta.appendChild(trendEl);
+  const avgEl = document.createElement("span");
+  avgEl.className = "lp-trend lp-24avg";
+  avgEl.textContent = avg24W != null ? `24 h avg ${Math.round(avg24W)} W` : "24 h avg …";
+  meta.appendChild(avgEl);
   wrap.appendChild(meta);
 
+  // Late-resolving fetch updates marker + label in place (or next rebuild).
+  liveAvgRefs = { svg, avgTick, avgEl, maxW };
+  fetchAvg24(meter.id);
+
   return wrap;
+}
+
+// Average whole-home power over the last 24 h. The energy-profile endpoint
+// gives hourly kWh for today (partial) and yesterday (full day), so the
+// rolling 24 h window is today's hours + yesterday's matching tail.
+function fetchAvg24(meterId) {
+  if (avg24Inflight) return;
+  avg24Inflight = true;
+  fetch(`/api/devices/${meterId}/energy-profile`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (!data) return;
+      const today = Array.isArray(data.today) ? data.today : [];
+      const yesterday = Array.isArray(data.yesterday) ? data.yesterday : [];
+      const sum = (a) => a.reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+      const tail = yesterday.slice(-Math.max(0, 24 - today.length));
+      const totalKwh = sum(today) + sum(tail);
+      if (today.length + tail.length > 0) {
+        avg24WCache = (totalKwh / 24) * 1000;
+        updateAvgInDom();
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      avg24Inflight = false;
+    });
+}
+
+// If the energy-profile response arrives between 5s rebuilds, move the
+// marker and refresh the label in place instead of waiting for the next one.
+function updateAvgInDom() {
+  const refs = liveAvgRefs;
+  if (!refs || avg24WCache == null) return;
+  if (!refs.svg.isConnected) return;
+  refs.avgEl.textContent = `24 h avg ${Math.round(avg24WCache)} W`;
+  if (refs.avgTick) {
+    const pct = Math.min(avg24WCache / refs.maxW, 1) * 100;
+    const a = -130 + (pct / 100) * 260;
+    const [x1, y1] = pointOnArc(120, 100, 80 - 9, a);
+    const [x2, y2] = pointOnArc(120, 100, 80 + 9, a);
+    refs.avgTick.setAttribute("x1", x1);
+    refs.avgTick.setAttribute("y1", y1);
+    refs.avgTick.setAttribute("x2", x2);
+    refs.avgTick.setAttribute("y2", y2);
+    refs.avgTick.setAttribute("opacity", "0.9");
+  }
 }
 
 // Compressor-load gauge. The Daikin multi-split has one outdoor compressor;
@@ -252,8 +362,11 @@ function buildCompressorGauge(deviceMap) {
 
   if (idle) {
     setReadout(readout, "idle", "", "#666");
+    lastCompHz = 0;
   } else {
-    setReadout(readout, String(Math.round(freq)), "Hz", pct < 40 ? "#60a5fa" : pct < 75 ? "#a78bfa" : "#c084fc");
+    const valueEl = setReadout(readout, String(Math.round(freq)), "Hz", pct < 40 ? "#60a5fa" : pct < 75 ? "#a78bfa" : "#c084fc");
+    tweenText(valueEl, lastCompHz, freq, (v) => String(Math.round(v)));
+    lastCompHz = freq;
   }
 
   animateArc(value, svg, lastCompPct, pct);
