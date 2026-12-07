@@ -15,7 +15,18 @@ const AC_MODES = [
   { value: "fan", label: "Fan" },
 ];
 
-const AC_FAN_RATES = [1, 2, 3, 4];
+// Fan rate codes mirror the Daikin unit's f_rate field exactly: "A" auto,
+// "B" quiet, "3".."7" = speed levels 1-5. The select sends these string codes
+// back verbatim; a numeric 1-4 model here no longer matched the device.
+const AC_FAN_RATES = [
+  { code: "A", label: "Auto" },
+  { code: "B", label: "Quiet" },
+  { code: "3", label: "Low" },
+  { code: "4", label: "Med-Low" },
+  { code: "5", label: "Med" },
+  { code: "6", label: "High" },
+  { code: "7", label: "Max" },
+];
 
 function formatTemp(v) {
   if (v === undefined || v === null) return "--";
@@ -145,16 +156,16 @@ export function airconCard(device) {
 
   const fanSelect = document.createElement("select");
   fanSelect.className = "fan-select";
-  for (const value of AC_FAN_RATES) {
+  for (const { code, label } of AC_FAN_RATES) {
     const opt = document.createElement("option");
-    opt.value = value;
-    opt.textContent = value === 1 ? "Low" : value === 2 ? "Med" : value === 3 ? "High" : "Max";
-    if (fanRate === value) opt.selected = true;
+    opt.value = code;
+    opt.textContent = label;
+    if (fanRate === code) opt.selected = true;
     fanSelect.appendChild(opt);
   }
   fanSelect.addEventListener("change", () => {
-    const value = Number(fanSelect.value);
-    applyOptimistic(device.id, "aircon", { fanRate: value }, { fanRate: value });
+    const code = fanSelect.value; // string Daikin code, e.g. "A" / "5"
+    applyOptimistic(device.id, "aircon", { fanRate: code }, { fanRate: code });
   });
 
   const swingLabel = document.createElement("label");
