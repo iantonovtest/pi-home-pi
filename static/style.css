@@ -201,6 +201,19 @@ input:checked + .slider:before {
   font-weight: 600;
 }
 
+/* Multi-split mode conflict: this unit is ON while another unit is ON in a
+   different mode (device error 10000). Flash the active mode button until
+   the modes match again. */
+.mode-btn.mode-conflict {
+  animation: mode-conflict-flash 1s ease-in-out infinite;
+  border-color: #e07b39;
+}
+
+@keyframes mode-conflict-flash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
 .controls-row {
   display: flex;
   align-items: center;

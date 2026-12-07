@@ -39,7 +39,7 @@ function fanDirLabel(v) {
   return String(v);
 }
 
-export function airconCard(device) {
+export function airconCard(device, deviceMap) {
   const card = document.createElement("div");
   card.className = "device-card advanced";
 
@@ -50,6 +50,19 @@ export function airconCard(device) {
   const targetTemp = effectiveValue(device, "targetTemp");
   const fanRate = effectiveValue(device, "fanRate");
   const fanDir = effectiveValue(device, "fanDir");
+
+  // Daikin multi-split: one shared outdoor compressor, so this unit being ON
+  // in a different mode than another ON unit makes the system raise device
+  // error 10000. Flash this unit's active mode button while that's the case
+  // (the whole mismatched set flashes) until the modes match again.
+  const inModeConflict = !!on &&
+    mode !== undefined &&
+    [...(deviceMap || new Map()).values()].some((other) =>
+      other.cardType === "aircon" && other.id !== device.id &&
+      effectiveValue(other, "on") &&
+      effectiveValue(other, "mode") !== undefined &&
+      effectiveValue(other, "mode") !== mode
+    );
 
   // Header: name + applying indicator (while a change is landing) + power switch
   const header = document.createElement("div");
@@ -102,6 +115,7 @@ export function airconCard(device) {
     const btn = document.createElement("button");
     btn.textContent = m.label;
     btn.className = mode === m.value ? "mode-btn active" : "mode-btn";
+    if (inModeConflict && mode === m.value) btn.classList.add("mode-conflict");
     btn.addEventListener("click", () =>
       applyOptimistic(device.id, "aircon", { mode: m.value, on: true }, { mode: m.value, pow: true, temp: targetTemp })
     );
