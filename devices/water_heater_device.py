@@ -67,11 +67,14 @@ class WaterHeaterDevice(Device):
         return data
 
     def set_schedule(self, slots):
-        """Write up to 6 slots to the controller (POST /api/schedule).
-        `slots` is a list of {hour, minute, setpoint, enabled}; missing
-        entries become disabled slots. Values are validated and the
-        10-min GET cache is invalidated. Returns the list stored on the
-        controller."""
+        """Write up to 6 slots to the controller, one slot per call:
+        /api/schedule/set?i=<idx>&active=0|1&hour=H&minute=M&setpoint=S&enabled=0|1
+        (NOTE: POST /api/schedule is a no-op read on this firmware — the UI's
+        setSlot() is the write path). `slots` is a list of
+        {hour, minute, setpoint, enabled}; missing entries become disabled
+        slots. Values are validated; after all six writes the result is
+        verified with a fresh GET /api/schedule (10-min cache invalidated).
+        Returns the verified stored list."""
         out = []
         for i in range(6):
             s = slots[i] if i < len(slots) else {}
@@ -91,17 +94,27 @@ class WaterHeaterDevice(Device):
                 "enabled": bool(s.get("enabled", False)),
             })
 
-        def do_request():
-            resp = requests.post(
-                self.base_url + "/api/schedule", json=out, timeout=self.timeout
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            return data if isinstance(data, list) else []
+        for s in out:
+            def do_set():
+                resp = requests.get(
+                    self.base_url + "/api/schedule/set",
+                    params={
+                        "i": s["i"],
+                        "active": int(s["active"]),
+                        "hour": s["hour"],
+                        "minute": s["minute"],
+                        "setpoint": s["setpoint"],
+                        "enabled": int(s["enabled"]),
+                    },
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                return resp.json()
+            self.request_with_reresolve(
+                do_set, (requests.RequestException, ValueError))
 
-        data = self.request_with_reresolve(do_request, (requests.RequestException, ValueError))
         self._sched_cache = None
-        return data
+        return self.schedule()
 
     def _set(self, **params):
         def do_request():
