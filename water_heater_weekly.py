@@ -46,6 +46,8 @@ the 6 available slots).
 
 import bisect
 import datetime
+import json
+import os
 import threading
 import time
 
@@ -458,8 +460,6 @@ def weekly_profile(device_id, current_slots=None, basis="temp"):
 # one weekday's generated slots + enabling schedule mode. The daily cron
 # (automations/water_heater_weekly_push.py) and the manual dashboard push
 # (POST /api/devices/<id>/waterheater/weekly/apply) share apply_weekday().
-
-import threading
 
 _APPLY_LOCK = threading.Lock()
 _STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
