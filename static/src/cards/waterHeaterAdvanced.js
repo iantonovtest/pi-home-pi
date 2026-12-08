@@ -12,6 +12,21 @@ const DOW_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday",
                   "Friday", "Saturday", "Sunday"];
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const weeklyCache = {}; // {deviceId|basis: {at, data}}
+// Basis the user last selected per device — the card is rebuilt on every
+// auto-refresh, so without this the toggle snaps back to "temp".
+const chosenBasis = {}; // {deviceId: "temp" | "element"}
+function getBasis(deviceId) {
+  if (chosenBasis[deviceId]) return chosenBasis[deviceId];
+  try {
+    const v = localStorage.getItem("wha_basis_" + deviceId);
+    if (v === "temp" || v === "element") return v;
+  } catch (e) { /* storage unavailable */ }
+  return "temp";
+}
+function setBasis(deviceId, b) {
+  chosenBasis[deviceId] = b;
+  try { localStorage.setItem("wha_basis_" + deviceId, b); } catch (e) { /* ignore */ }
+}
 
 const heatScale = (v, max) => {
   if (!v || max <= 0) return "rgba(224,169,74,0)";
@@ -255,6 +270,7 @@ function fetchLastPush(deviceId) {
 }
 
 function loadFor(card, deviceId, basis) {
+  setBasis(deviceId, basis);
   const key = deviceId + "|" + basis;
   const hit = weeklyCache[key];
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
@@ -300,13 +316,14 @@ async function pushDay(card, deviceId, dow, basis) {
 export function waterHeaterAdvancedCard(device) {
   const card = document.createElement("div");
   const deviceId = device.id;
+  const basis = getBasis(deviceId); // user's last choice, not always "temp"
 
-  const key = deviceId + "|temp"; // default basis
+  const key = deviceId + "|" + basis;
   if (weeklyCache[key] && Date.now() - weeklyCache[key].at < CACHE_TTL_MS) {
     renderInto(card, weeklyCache[key].data, deviceId);
   } else {
     renderInto(card, {
-      basis: "temp", gridKind: "dTC",
+      basis, gridKind: basis === "temp" ? "dTC" : "onMin",
       windowDays: 84, policy: { boost: 55, heavyBoost: 60, eco: 45 },
       grid: Array.from({ length: 7 }, () => Array(24).fill(0)),
       dowSeen: Array(7).fill(0),
@@ -314,7 +331,7 @@ export function waterHeaterAdvancedCard(device) {
       weekly: Array.from({ length: 7 }, (_, i) => ({
         name: DOW_FULL[i], slots: [] })),
     }, deviceId);
-    loadFor(card, deviceId, "temp");
+    loadFor(card, deviceId, basis);
   }
   return card;
 }
