@@ -500,7 +500,7 @@ def apply_weekday(device, device_id, dow, basis="temp", source="manual"):
         cur = [s for s in (status.get("schedule") or []) if s.get("enabled")]
         prof = weekly_profile(device_id, cur, basis)
         day = prof["weekly"][dow]
-        slots = day["slots"]
+        slots = [{**s, "enabled": True} for s in day["slots"]]
         if not slots:
             raise ValueError(f"no slots generated for {day['name']}")
         saved = device.set_schedule(slots)
