@@ -282,11 +282,17 @@ export function waterHeaterCard(device) {
   const curTemp = device.tempC;
   const parts = [];
   parts.push(`Now ${typeof curTemp === "number" ? curTemp.toFixed(1) : "--"}°C`);
-  parts.push(`Set ${setpoint !== undefined ? setpoint.toFixed(1) : "--"}°C`);
-  // When the schedule is active its slot setpoint governs — show it, it is
-  // why the heater is (not) firing while "Set" reads the manual value.
-  if (device.useSchedule && typeof device.effSetpoint === "number" && device.effSetpoint !== setpoint) {
-    parts.push(`sched ${device.effSetpoint.toFixed(1)}°C`);
+  // AUTO: the schedule's active slot governs — show the effective setpoint
+  // as the headline target. Showing the manual value here reads as "the
+  // heater is set to 55" while it actually targets 45. The manual value
+  // goes secondary (only when it differs).
+  if (scheduleOn && typeof device.effSetpoint === "number") {
+    parts.push(`Set ${device.effSetpoint.toFixed(1)}°C (sched)`);
+    if (typeof setpoint === "number" && setpoint !== device.effSetpoint) {
+      parts.push(`manual ${setpoint.toFixed(1)}°C`);
+    }
+  } else {
+    parts.push(`Set ${setpoint !== undefined ? setpoint.toFixed(1) : "--"}°C`);
   }
   if (device.heaterOn) {
     parts.push("Heating");
@@ -357,7 +363,7 @@ export function waterHeaterCard(device) {
   tempRow.className = "temp-row";
   const tempLabel = document.createElement("span");
   tempLabel.className = "control-label";
-  tempLabel.appendChild(document.createTextNode("Temp "));
+  tempLabel.appendChild(document.createTextNode(scheduleOn ? "Manual temp " : "Temp "));
   tempLabel.appendChild(heatIcon(!!device.heaterOn)); // pulses while firing
 
   const minusBtn = document.createElement("button");
