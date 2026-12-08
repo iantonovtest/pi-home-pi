@@ -199,13 +199,27 @@ function createGauge({ gradId, stops, peakPct = null, avgPct = null, endLabels =
   return { wrap, svg, value, readout, avgTick };
 }
 
-// Mount the arc at fromPct, then move it to toPct — the CSS transition on
-// stroke-dasharray does the easing.
+// Smooth arc animation. The CSS-transition approach used to drive this
+// doesn't work here: render.js rebuilds the card in memory before attaching
+// it, so the "set from-value, force reflow, set to-value" trick runs on a
+// detached node and the browser never sees a baseline — the arc snapped.
+// rAF tweening instead: set the from-dash synchronously, then interpolate
+// every frame; the frames continue once the card lands in the DOM. Uses the
+// same duration/easing as the number readout so arc and digits move in lock
+// step. Stops cleanly if the node is torn down mid-tween (rebuild).
 function animateArc(value, svg, fromPct, toPct) {
-  value.setAttribute("stroke-dasharray", `${Math.max(fromPct, 0.1)} 100`);
-  // Force the browser to register the initial dasharray before changing it.
-  svg.getBoundingClientRect();
-  value.setAttribute("stroke-dasharray", `${Math.max(toPct, 0.1)} 100`);
+  const clamp = (v) => Math.max(0.1, Math.min(100, v));
+  value.setAttribute("stroke-dasharray", `${clamp(fromPct)} 100`);
+  if (Math.abs(toPct - fromPct) < 1e-9) return;
+  const start = performance.now();
+  const step = (now) => {
+    if (!value.isConnected) return;
+    const t = Math.min(1, (now - start) / TWEEN_MS);
+    const p = fromPct + (toPct - fromPct) * easeOutCubic(t);
+    value.setAttribute("stroke-dasharray", `${clamp(p)} 100`);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 // Smooth number readout: eases the displayed value from `from` to `to` with
@@ -215,8 +229,11 @@ const TWEEN_MS = 1100;
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 
 function tweenText(valueEl, from, to, fmt) {
+  // Paint the from-value synchronously: the readout node is created with the
+  // target text, and without this the first frame would flash the new value
+  // before the tween pulls it back.
+  valueEl.textContent = fmt(from);
   if (Math.abs(to - from) < 1e-9) {
-    valueEl.textContent = fmt(to);
     return;
   }
   const start = performance.now();

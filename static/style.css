@@ -242,7 +242,9 @@ input:checked + .slider:before {
 }
 
 .lp-arc {
-  transition: stroke-dasharray 1.1s cubic-bezier(0.33, 1, 0.68, 1);
+  /* no stroke-dasharray transition: render.js rebuilds the card before
+     attaching it, so a CSS transition would never get a baseline and the
+     arc snaps. The arc is eased frame-by-frame in livePower.js instead. */
   filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.45));
 }
 
