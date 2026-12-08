@@ -17,6 +17,12 @@ Controller runs 6 slots (hour, minute, setpoint, enabled). Currently active: 04:
 - `basis=element` — heaterOn on-minutes per weekday-hour occurrence (on-runs from change-only flips; open run closes at now). Boost offset fixed 60 min; heavy = ≥15 min/occ peak.
 Window detection (shared): peak hour ≥ max(floor, 1.5x weekday all-hour average) AND ≥25% of day max; adjacent/1-h-bridged peaks merge; top-2 windows/day → slots = 00:00 eco 45 + boost + return 45 (60 min after window end) ≤ 5 slots. The ESP controller has NO weekday awareness — the card shows one weekday at a time to apply; a `▲` marks a day whose generated slots differ from the live controller schedule. Card: `static/src/cards/waterHeaterAdvanced.js` (raw `fetch`, 10-min client cache per basis; `api.js` has no generic `api()` — use raw fetch) with a Water Draws / Element Time toggle; rendered by `render.js` directly under the `waterheater` card; CSS classes `.water-heater-advanced` / `.wfa-*` (incl. `.wfa-toggle*`) in `style.css`.
 
+## Daily push of learned slots (2026-12-08)
+`water_heater_weekly.apply_weekday(device, device_id, dow, basis, source)` is the single push path (cron + manual share it, serialized by a lock). It reads today's enabled slots from `device.status()["schedule"]`, recomputes `weekly_profile()` for that basis, pushes `weekly[dow].slots` via `device.set_schedule()` (POSTs a 6-slot array to the ESP `/api/schedule` — missing slots padded as disabled, setpoint validated 0–75), then `device.apply(use_schedule=True)` and persists the last push to `water_heater_last_push.json` (gitignored; read back via `load_last_push()`).
+- Cron: `automations/water_heater_weekly_push.py` (`WaterHeaterWeeklyPush`, registered in `automations/__init__.py`), daily 00:05 for `datetime.now().weekday()` (0=Mon), basis `temp`. Change time/basis in `AUTOMATIONS` or comment it out to disable.
+- Manual: `POST /api/devices/water_heater/waterheater/weekly/apply` body `{dow?, basis?}` (dow omitted = today) → `{"applied", "status"}`; `GET` on the same URL → `{"lastPush"}`.
+- Card (`waterHeaterAdvanced.js`): "push today" button + per-weekday "push" buttons (confirm dialog, disables all while in flight, refetches on completion) and a "Push to controller" row showing the last push (timestamp, weekday, source, slots). `day.dow`/`day.name`/`day.slots` are the payload keys; CSS `.wfa-pushbtn`, `.wfa-pushrow`, `.wfa-pushinfo`.
+
 ## Control
 `mcp_home_control_set_waterheater` - setpoint, eff schedule, pwm. Ask before setting unusual setpoints (safety trip at 75 C).
 

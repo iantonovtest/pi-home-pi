@@ -66,6 +66,43 @@ class WaterHeaterDevice(Device):
         self._sched_cache = (now, data)
         return data
 
+    def set_schedule(self, slots):
+        """Write up to 6 slots to the controller (POST /api/schedule).
+        `slots` is a list of {hour, minute, setpoint, enabled}; missing
+        entries become disabled slots. Values are validated and the
+        10-min GET cache is invalidated. Returns the list stored on the
+        controller."""
+        out = []
+        for i in range(6):
+            s = slots[i] if i < len(slots) else {}
+            hour = int(s.get("hour", 0))
+            minute = int(s.get("minute", 0))
+            setpoint = float(s.get("setpoint", 0))
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                raise ValueError(f"slot {i}: hour/minute out of range")
+            if not (0 <= setpoint <= 75):
+                raise ValueError(f"slot {i}: setpoint out of range (0-75)")
+            out.append({
+                "i": i,
+                "active": bool(s.get("enabled", False)),
+                "hour": hour,
+                "minute": minute,
+                "setpoint": setpoint,
+                "enabled": bool(s.get("enabled", False)),
+            })
+
+        def do_request():
+            resp = requests.post(
+                self.base_url + "/api/schedule", json=out, timeout=self.timeout
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return data if isinstance(data, list) else []
+
+        data = self.request_with_reresolve(do_request, (requests.RequestException, ValueError))
+        self._sched_cache = None
+        return data
+
     def _set(self, **params):
         def do_request():
             resp = requests.get(self.base_url + "/api/set", params=params, timeout=self.timeout)

@@ -103,7 +103,38 @@ function renderCurrent(card, data) {
   card.appendChild(row);
 }
 
-function renderWeekly(card, data) {
+function renderPush(card, data, deviceId) {
+  const row = document.createElement("div");
+  row.className = "wfa-row wfa-pushrow";
+  const lab = document.createElement("span");
+  lab.className = "wfa-rowlab";
+  lab.textContent = "Push to controller";
+  row.appendChild(lab);
+  const todayIdx = (new Date().getDay() + 6) % 7; // Mon-first
+  const b = document.createElement("button");
+  b.className = "wfa-pushbtn";
+  b.type = "button";
+  b.textContent = "push today";
+  b.title = "Push today's learned slots and enable schedule mode";
+  b.onclick = () => pushDay(card, deviceId, todayIdx, data.basis);
+  row.appendChild(b);
+  const lp = data.lastPush;
+  const st = document.createElement("span");
+  st.className = "wfa-dim wfa-pushinfo";
+  if (lp) {
+    const d = new Date(lp.ts * 1000);
+    const p2 = (n) => String(n).padStart(2, "0");
+    const stamp = `${p2(d.getDate())}.${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    st.textContent = `last: ${stamp} ${lp.day} (${lp.source}) · ` +
+      lp.slots.map(([h, m, sp]) => `${p2(h)}:${p2(m)}→${sp}°`).join("  ");
+  } else {
+    st.textContent = "no push yet · daily auto-push at 00:05";
+  }
+  row.appendChild(st);
+  card.appendChild(row);
+}
+
+function renderWeekly(card, data, deviceId) {
   const cur = data.currentSlots || [];
   (data.weekly || []).forEach((day) => {
     const row = document.createElement("div");
@@ -123,6 +154,13 @@ function renderWeekly(card, data) {
       : "Differs from the current controller schedule";
     mark.textContent = sameSlots(day.slots, cur) ? "\u2713" : "\u25b2";
     row.appendChild(mark);
+    const pb = document.createElement("button");
+    pb.className = "wfa-pushbtn";
+    pb.type = "button";
+    pb.textContent = "push";
+    pb.title = `Push ${day.name}'s slots to the controller (schedule mode on)`;
+    pb.onclick = () => pushDay(card, deviceId, day.dow, data.basis);
+    row.appendChild(pb);
     // temp basis: per-weekday draw stats after the mark
     if (day.draws != null) {
       const stat = document.createElement("span");
@@ -189,7 +227,8 @@ function renderInto(card, data, deviceId) {
 
   renderHeatmap(card, data);
   renderCurrent(card, data);
-  renderWeekly(card, data);
+  renderPush(card, data, deviceId);
+  renderWeekly(card, data, deviceId);
 
   if (data.method) {
     const m = document.createElement("div");
@@ -202,26 +241,60 @@ function renderInto(card, data, deviceId) {
   note.className = "off-cycle-note";
   note.textContent =
     "The controller holds 6 fixed daily slots (no weekday awareness) — " +
-    "apply a day's slots to match it, one day at a time. " +
+    "an auto-push swaps in each day's learned slots at 00:05, and the push " +
+    "buttons do it on demand. " +
     "\u2713 = matches current schedule.";
   card.appendChild(note);
+}
+
+function fetchLastPush(deviceId) {
+  return fetch(`/api/devices/${deviceId}/waterheater/weekly/apply`,
+               { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((j) => j.lastPush || null);
 }
 
 function loadFor(card, deviceId, basis) {
   const key = deviceId + "|" + basis;
   const hit = weeklyCache[key];
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-    renderInto(card, hit.data);
+    renderInto(card, hit.data, deviceId);
     return;
   }
   fetch(`/api/devices/${deviceId}/waterheater/weekly?basis=${basis}`,
         { cache: "no-store" })
     .then((r) => r.json())
-    .then((data) => {
-      weeklyCache[key] = { at: Date.now(), data };
-      if (card.isConnected) renderInto(card, data, deviceId);
-    })
+    .then((data) => fetchLastPush(deviceId)
+      .then((lastPush) => { data.lastPush = lastPush; })
+      .catch(() => { data.lastPush = null; })
+      .then(() => {
+        weeklyCache[key] = { at: Date.now(), data };
+        if (card.isConnected) renderInto(card, data, deviceId);
+      }))
     .catch(() => { /* keep current view */ });
+}
+
+async function pushDay(card, deviceId, dow, basis) {
+  const name = DOW_FULL[dow] || "today";
+  if (!confirm(`Push ${name}'s learned slots to the controller?\n` +
+    "This replaces all 6 fixed slots and turns schedule mode ON.")) return;
+  const btns = card.querySelectorAll(".wfa-pushbtn");
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch(`/api/devices/${deviceId}/waterheater/weekly/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dow, basis }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || "HTTP " + r.status);
+  } catch (e) {
+    alert("Push failed: " + (e.message || e));
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+    delete weeklyCache[deviceId + "|" + basis];
+    loadFor(card, deviceId, basis);
+  }
 }
 
 export function waterHeaterAdvancedCard(device) {

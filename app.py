@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from flask import Flask, Response, jsonify, render_template, request
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -749,6 +750,38 @@ def api_waterheater_weekly(device_id):
     resp = jsonify(water_heater_weekly.weekly_profile(device_id, slots, basis))
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+@app.route("/api/devices/<device_id>/waterheater/weekly/apply", methods=["POST"])
+def api_waterheater_weekly_apply(device_id):
+    """Push one weekday's learned slots to the controller and enable
+    schedule mode. Body: {dow: 0-6 (0=Monday; omitted = today),
+    basis: "temp"|"element"} (default "temp")."""
+    device = devices.get(device_id)
+    if device is None:
+        return jsonify({"error": "unknown device"}), 404
+    if getattr(device, "card_type", None) != "waterheater":
+        return jsonify({"error": "not a water heater"}), 400
+    body = request.get_json(silent=True) or {}
+    dow = body.get("dow")
+    try:
+        info = water_heater_weekly.apply_weekday(
+            device, device_id,
+            datetime.now().weekday() if dow is None else dow,
+            body.get("basis", "temp"), source="manual")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"push failed: {exc}"}), 502
+    status = device.status()
+    _publish_status(device_id, status)
+    return jsonify({"applied": info, "status": status})
+
+
+@app.route("/api/devices/<device_id>/waterheater/weekly/apply", methods=["GET"])
+def api_waterheater_weekly_apply_status(device_id):
+    """Last applied push (persisted in water_heater_last_push.json)."""
+    return jsonify({"lastPush": water_heater_weekly.load_last_push()})
 
 
 def _get_vacuum(device_id):

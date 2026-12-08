@@ -13,3 +13,4 @@ __pycache__/
 # local artifacts
 *.bak-*
 *.log
+water_heater_last_push.json

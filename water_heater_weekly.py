@@ -450,3 +450,80 @@ def weekly_profile(device_id, current_slots=None, basis="temp"):
     with _lock:
         _cache[key] = (time.time(), payload)
     return payload
+
+
+# ---------------------------------------------------------------------------
+# Pushing a learned weekday to the controller. The ESP holds 6 fixed daily
+# slots with no weekday awareness, so pushing = replacing all 6 slots with
+# one weekday's generated slots + enabling schedule mode. The daily cron
+# (automations/water_heater_weekly_push.py) and the manual dashboard push
+# (POST /api/devices/<id>/waterheater/weekly/apply) share apply_weekday().
+
+import threading
+
+_APPLY_LOCK = threading.Lock()
+_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "water_heater_last_push.json")
+
+
+def _save_last_push(info):
+    try:
+        with open(_STATE_FILE, "w") as f:
+            json.dump(info, f)
+    except OSError:
+        pass
+
+
+def load_last_push():
+    """Last applied push (persisted across restarts) or None."""
+    try:
+        with open(_STATE_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def apply_weekday(device, device_id, dow, basis="temp", source="manual"):
+    """Push `dow`'s (0=Monday) generated slots to the controller and enable
+    schedule mode. Serialised via _APPLY_LOCK (cron vs manual). Returns the
+    last-push info dict, also persisted to water_heater_last_push.json."""
+    if not (0 <= int(dow) <= 6):
+        raise ValueError("dow must be 0-6 (0=Monday)")
+    if basis not in ("temp", "element"):
+        raise ValueError("basis must be 'temp' or 'element'")
+    dow = int(dow)
+    with _APPLY_LOCK:
+        try:
+            status = device.status()
+        except Exception:
+            status = {}
+        cur = [s for s in (status.get("schedule") or []) if s.get("enabled")]
+        prof = weekly_profile(device_id, cur, basis)
+        day = prof["weekly"][dow]
+        slots = day["slots"]
+        if not slots:
+            raise ValueError(f"no slots generated for {day['name']}")
+        saved = device.set_schedule(slots)
+        try:
+            device.apply(use_schedule=True)
+        except Exception as exc:
+            print(f"[weekly-push] WARNING: slots stored but useSchedule set "
+                  f"failed: {exc}", flush=True)
+        try:
+            use_sched = bool(device.status().get("useSchedule"))
+        except Exception:
+            use_sched = None
+        info = {
+            "ts": int(time.time()),
+            "dow": dow,
+            "day": day["name"],
+            "slots": [[s["hour"], s["minute"], int(s["setpoint"])] for s in slots],
+            "basis": basis,
+            "source": source,
+            "useSchedule": use_sched,
+            "stored": saved,
+        }
+        _save_last_push(info)
+        print(f"[weekly-push] {source}: pushed {day['name']} ({len(slots)} slots) "
+              f"to {device_id}, useSchedule={use_sched}", flush=True)
+        return info

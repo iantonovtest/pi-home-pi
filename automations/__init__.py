@@ -7,10 +7,15 @@ Example:
     ]
 """
 
+from .water_heater_weekly_push import WaterHeaterWeeklyPush
+
 # from .scheduled_on_off import ScheduledOnOff
 
 AUTOMATIONS = [
     # ScheduledOnOff("living_room_lamp", on_time="19:00", off_time="23:00"),
+    # Push today's learned slots to the water heater daily. Change
+    # push_time / basis here, or comment out to disable the auto-push.
+    WaterHeaterWeeklyPush("water_heater", push_time="00:05", basis="temp"),
 ]
 
 
