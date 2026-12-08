@@ -733,15 +733,16 @@ def api_waterheater_weekly(device_id):
 
     ?basis=temp (default) — draw sessions from tank tempC drops
     (grid = ΔT per occurrence, boost offset from learned reheat rate);
-    ?basis=element — heaterOn on-minutes per occurrence."""
+    ?basis=element — heaterOn on-minutes per occurrence;
+    ?basis=nn — learned pure-Python NN (grid = draw probability)."""
     device = devices.get(device_id)
     if device is None:
         return jsonify({"error": "unknown device"}), 404
     if getattr(device, "card_type", None) != "waterheater":
         return jsonify({"error": "not a water heater"}), 400
     basis = request.args.get("basis", "temp")
-    if basis not in ("temp", "element"):
-        return jsonify({"error": "basis must be 'temp' or 'element'"}), 400
+    if basis not in ("temp", "element", "nn"):
+        return jsonify({"error": "basis must be 'temp', 'element' or 'nn'"}), 400
     try:
         status = device.status()
     except Exception:
@@ -756,7 +757,7 @@ def api_waterheater_weekly(device_id):
 def api_waterheater_weekly_apply(device_id):
     """Push one weekday's learned slots to the controller and enable
     schedule mode. Body: {dow: 0-6 (0=Monday; omitted = today),
-    basis: "temp"|"element"} (default "temp")."""
+    basis: "temp"|"element"|"nn"} (default "temp")."""
     device = devices.get(device_id)
     if device is None:
         return jsonify({"error": "unknown device"}), 404

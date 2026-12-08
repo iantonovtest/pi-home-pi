@@ -7,7 +7,7 @@ i.e. averaged over all occurrences of each weekday) and generates a
 per-weekday proposed schedule that fits the 6-slot controller format, so
 the user can apply one day's slots at a time.
 
-Two learning bases (the card can switch between them):
+Three learning bases (the card can switch between them):
 
 basis="temp" (default) — WATER DRAWS.
   A draw session is detected on the tank tempC series: a drop of at least
@@ -35,6 +35,15 @@ basis="element" — ELEMENT ON-TIME.
   is fine — the generated schedule simply keeps preheating where it
   already works.
 
+basis="nn" — LEARNED NEURAL NET.
+  A small pure-Python MLP (ml/water_heater_nn.py, weights in
+  ml/water_heater_nn.json) trained on the tank-temperature draw history:
+  features are circular weekday + hour, and it outputs P(a draw in each
+  15-min weekday/hour bucket). Inference is a pure function of
+  (weekday, hour) — no DB access. The 7x24 grid is the learned draw
+  probability per hour; windows are the hours above the weekday average,
+  with a fixed 1 h preheat offset (the net carries no reheat rate).
+
 Setpoint policy (documented in the card):
   baseline / return-to-eco: 45 C (keep-warm)
   boost before a usage window: 55 C, or 60 C for heavy windows
@@ -52,6 +61,7 @@ import threading
 import time
 
 import store
+from ml import water_heater_nn as wnn
 
 WINDOW_DAYS = 84          # ~12 weeks of history to learn from
 CACHE_TTL_S = 30 * 60     # grid barely changes inside 30 min
@@ -348,7 +358,7 @@ def weekly_profile(device_id, current_slots=None, basis="temp"):
     (heaterOn on-minutes).
     current_slots: enabled slots from the controller (device status),
     echoed back so the card can compare day by day."""
-    if basis not in ("temp", "element"):
+    if basis not in ("temp", "element", "nn"):
         basis = "temp"
     key = (device_id, basis)
     with _lock:
@@ -367,6 +377,16 @@ def weekly_profile(device_id, current_slots=None, basis="temp"):
         heavy = HEAVY_PEAK_MIN
         thr = 3.0
         grid_kind = "onMin"
+    elif basis == "nn":
+        # Learned NN (pure function of weekday/hour; no DB access).
+        model, _meta = wnn.nn_model()
+        grid = wnn.nn_grid(model)
+        seen = [13] * 7          # global model trained on ~12+ weeks
+        sessions = None
+        rate = 0.0               # fixed HEAT_LEAD preheat offset
+        heavy = wnn.PEAK_HEAVY   # peak prob -> 60 C
+        thr = wnn.PEAK_BOOST     # peak prob floor -> a window at all
+        grid_kind = "drawProb"
     else:
         temp = store.get_series(device_id, "tempC",
                                 since_seconds=WINDOW_DAYS * 86400)
@@ -409,7 +429,15 @@ def weekly_profile(device_id, current_slots=None, basis="temp"):
         "returnMin": RETURN_MIN,
         "maxWindows": MAX_WINDOWS,
     }
-    if sessions is None:
+    if basis == "nn":
+        policy["preheatMin"] = PREHEAT_MIN
+        method = ("Pure-Python NN trained on tank-temperature draw history: "
+                  "P(a draw in each 15-min weekday/hour bucket). The 7x24 "
+                  "grid is the learned draw probability. Windows: hours "
+                  "above the weekday average; 00:00 eco baseline, boost 1 h "
+                  "before each top window, eco return 1 h after. The ESP "
+                  "holds one pooled daily schedule (see nn basis).")
+    elif sessions is None:
         policy["preheatMin"] = PREHEAT_MIN
         method = ("On-minutes per occurrence of each weekday, learned from "
                   f"{WINDOW_DAYS} days of heaterOn history. Windows: hours "
@@ -489,8 +517,8 @@ def apply_weekday(device, device_id, dow, basis="temp", source="manual"):
     last-push info dict, also persisted to water_heater_last_push.json."""
     if not (0 <= int(dow) <= 6):
         raise ValueError("dow must be 0-6 (0=Monday)")
-    if basis not in ("temp", "element"):
-        raise ValueError("basis must be 'temp' or 'element'")
+    if basis not in ("temp", "element", "nn"):
+        raise ValueError("basis must be 'temp', 'element' or 'nn'")
     dow = int(dow)
     with _APPLY_LOCK:
         try:

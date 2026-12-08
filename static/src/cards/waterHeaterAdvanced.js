@@ -1,9 +1,11 @@
 // Water Heater Advanced — learned weekly hot-water usage + generated
 // weekly schedule. Server endpoint does the heavy lifting; this card
-// renders it. Two learning bases, switchable in the header:
+// renders it. Three learning bases, switchable in the header:
 //   temp    — draw sessions from tank tempC drops (grid = ΔT per
 //             occurrence; boost offset from the learned reheat rate)
 //   element — heaterOn on-minutes per occurrence
+//   nn      — pure-Python NN trained on draw history (grid = learned
+//             draw probability per 15-min weekday/hour bucket)
 // The controller only holds 6 fixed daily slots, so the generated
 // per-weekday schedule is applied one day at a time.
 
@@ -14,12 +16,12 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const weeklyCache = {}; // {deviceId|basis: {at, data}}
 // Basis the user last selected per device — the card is rebuilt on every
 // auto-refresh, so without this the toggle snaps back to "temp".
-const chosenBasis = {}; // {deviceId: "temp" | "element"}
+const chosenBasis = {}; // {deviceId: "temp" | "element" | "nn"}
 function getBasis(deviceId) {
   if (chosenBasis[deviceId]) return chosenBasis[deviceId];
   try {
     const v = localStorage.getItem("wha_basis_" + deviceId);
-    if (v === "temp" || v === "element") return v;
+    if (v === "temp" || v === "element" || v === "nn") return v;
   } catch (e) { /* storage unavailable */ }
   return "temp";
 }
@@ -56,9 +58,9 @@ function sameSlots(a, b) {
 }
 
 function unitLabel(data) {
-  return data.gridKind === "dTC"
-    ? "°C dropped per occurrence"
-    : "min on per occurrence";
+  if (data.gridKind === "dTC") return "°C dropped per occurrence";
+  if (data.gridKind === "drawProb") return "P(draw)";
+  return "min on per occurrence";
 }
 
 function renderHeatmap(card, data) {
@@ -87,9 +89,10 @@ function renderHeatmap(card, data) {
       const cell = document.createElement("div");
       cell.className = "wfa-heat-cell";
       cell.style.background = heatScale(v, max);
-      cell.title = `${DOW_FULL[dow]} ${String(h).padStart(2, "0")}:00 — ` +
-        `${v.toFixed(1)} ${unitLabel(data)} ` +
-        `(avg of ${data.dowSeen[dow]} days)`;
+      const detail = data.gridKind === "drawProb"
+        ? `${(100 * v).toFixed(1)}% draw probability (learned)`
+        : `${v.toFixed(1)} ${unitLabel(data)} (avg of ${data.dowSeen[dow]} days)`;
+      cell.title = `${DOW_FULL[dow]} ${String(h).padStart(2, "0")}:00 — ${detail}`;
       grid.appendChild(cell);
     }
   }
@@ -194,6 +197,9 @@ function metaText(data) {
   if (data.sessions == null && data.basis === "temp") return "loading…";
   const p = data.policy;
   const base = `boost ${p.boost}\u00b0 (heavy ${p.heavyBoost}\u00b0), eco ${p.eco}\u00b0`;
+  if (data.basis === "nn") {
+    return `learned NN (draw probability, pure-Python) · ${base}`;
+  }
   if (data.basis === "element") {
     return `learned from ${data.windowDays} days of heaterOn history · ${base}`;
   }
@@ -224,7 +230,8 @@ function renderInto(card, data, deviceId) {
   // basis toggle
   const toggle = document.createElement("div");
   toggle.className = "wfa-toggle";
-  [["temp", "Water Draws"], ["element", "Element Time"]].forEach(([b, label]) => {
+  [["temp", "Water Draws"], ["element", "Element Time"],
+   ["nn", "Learned NN"]].forEach(([b, label]) => {
     const btn = document.createElement("button");
     btn.className = "wfa-toggle-btn" + (data.basis === b ? " active" : "");
     btn.textContent = label;
@@ -323,7 +330,7 @@ export function waterHeaterAdvancedCard(device) {
     renderInto(card, weeklyCache[key].data, deviceId);
   } else {
     renderInto(card, {
-      basis, gridKind: basis === "temp" ? "dTC" : "onMin",
+      basis, gridKind: basis === "temp" ? "dTC" : basis === "nn" ? "drawProb" : "onMin",
       windowDays: 84, policy: { boost: 55, heavyBoost: 60, eco: 45 },
       grid: Array.from({ length: 7 }, () => Array(24).fill(0)),
       dowSeen: Array(7).fill(0),
