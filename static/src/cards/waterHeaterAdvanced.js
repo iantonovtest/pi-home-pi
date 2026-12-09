@@ -152,6 +152,103 @@ function renderPush(card, data, deviceId) {
   card.appendChild(row);
 }
 
+// Learned-NN row: when the model was last trained + a button that
+// retrains it on the Pi (background thread, ~1-5 min). Polls the status
+// endpoint while a run is in flight and refreshes the card when it
+// finishes. Retraining only rewrites the weights — nothing is ever
+// pushed to the controller.
+let retrainTimer = null;
+function renderRetrain(card, deviceId) {
+  if (retrainTimer) { clearInterval(retrainTimer); retrainTimer = null; }
+  const row = document.createElement("div");
+  row.className = "wfa-row wfa-retrainrow";
+  const lab = document.createElement("span");
+  lab.className = "wfa-rowlab";
+  lab.textContent = "Learned NN model";
+  row.appendChild(lab);
+  const st = document.createElement("span");
+  st.className = "wfa-dim wfa-pushinfo";
+  st.textContent = "\u2026";
+  row.appendChild(st);
+  const b = document.createElement("button");
+  b.className = "wfa-pushbtn";
+  b.type = "button";
+  b.textContent = "retrain NN";
+  b.title = "Retrain on the Pi from the last 84 days of tank-temperature " +
+    "history (~1-5 min). Only rewrites the weights — nothing is pushed " +
+    "to the controller.";
+  row.appendChild(b);
+  card.appendChild(row);
+
+  const poll = () => {
+    retrainTimer = null;
+    if (!card.isConnected) return;
+    fetch(`/api/devices/${deviceId}/waterheater/retrain`,
+          { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((j) => {
+        if (!card.isConnected) return;
+        if (j.status === undefined) {
+          st.textContent = "retrain status unavailable";
+          return;
+        }
+        const p2 = (n) => String(n).padStart(2, "0");
+        const running = j.status === "running";
+        let txt;
+        if (running) {
+          const d = new Date((j.startedAt || 0) * 1000);
+          txt = `retraining\u2026 started ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+        } else {
+          const m = j.model || {};
+          if (!m.trainedAt) {
+            txt = "no model info";
+          } else {
+            const d = new Date(m.trainedAt * 1000);
+            const stamp = `${p2(d.getDate())}.${p2(d.getMonth() + 1)} ` +
+              `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+            txt = `trained ${stamp} \u00b7 val BCE ${m.valBce ?? "?"} \u00b7 ` +
+              `${m.nBuckets ?? "?"} buckets / ${m.days ?? "?"} d`;
+            const lr = j.lastRun;
+            if (lr && !lr.ok) txt += " \u00b7 last retrain FAILED";
+            else if (lr && lr.ok) {
+              const d2 = new Date(lr.ts * 1000);
+              txt += ` \u00b7 last retrain ${p2(d2.getDate())}.${p2(d2.getMonth() + 1)}`;
+            }
+          }
+        }
+        st.textContent = txt;
+        b.disabled = running;
+        const wasRunning = b.dataset.running === "1";
+        b.dataset.running = running ? "1" : "0";
+        if (running) {
+          retrainTimer = setInterval(poll, 5000);
+        } else if (wasRunning) {
+          // a retrain just finished — show the new weights right away
+          delete weeklyCache[deviceId + "|nn"];
+          loadFor(card, deviceId, "nn");
+        }
+      })
+      .catch(() => { st.textContent = "retrain status unavailable"; });
+  };
+
+  b.onclick = async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/devices/${deviceId}/waterheater/retrain`,
+                            { method: "POST" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    } catch (e) {
+      alert("Retrain failed to start: " + (e.message || e));
+      b.disabled = false;
+      return;
+    }
+    poll();
+  };
+  poll();
+}
+
 function renderWeekly(card, data, deviceId) {
   const cur = data.currentSlots || [];
   (data.weekly || []).forEach((day) => {
@@ -250,6 +347,7 @@ function renderInto(card, data, deviceId) {
   renderHeatmap(card, data);
   renderCurrent(card, data);
   renderPush(card, data, deviceId);
+  if (data.basis === "nn") renderRetrain(card, data, deviceId);
   renderWeekly(card, data, deviceId);
 
   if (data.method) {

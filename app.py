@@ -23,6 +23,7 @@ from agent.orchestrator import run_agent
 import network_scan
 import store
 import water_heater_weekly
+from ml import train_water_heater
 
 app = Flask(__name__)
 
@@ -783,6 +784,37 @@ def api_waterheater_weekly_apply(device_id):
 def api_waterheater_weekly_apply_status(device_id):
     """Last applied push (persisted in water_heater_last_push.json)."""
     return jsonify({"lastPush": water_heater_weekly.load_last_push()})
+
+
+@app.route("/api/devices/<device_id>/waterheater/retrain", methods=["GET"])
+def api_waterheater_retrain_status(device_id):
+    """NN retrain status + the current model's training info."""
+    device = devices.get(device_id)
+    if device is None:
+        return jsonify({"error": "unknown device"}), 404
+    if getattr(device, "card_type", None) != "waterheater":
+        return jsonify({"error": "not a water heater"}), 400
+    resp = jsonify(train_water_heater.retrain_status())
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/devices/<device_id>/waterheater/retrain", methods=["POST"])
+def api_waterheater_retrain(device_id):
+    """Start an NN retrain in the background (~1-5 min on the Pi). It only
+    rewrites ml/water_heater_nn.json — never pushes anything to the ESP."""
+    device = devices.get(device_id)
+    if device is None:
+        return jsonify({"error": "unknown device"}), 404
+    if getattr(device, "card_type", None) != "waterheater":
+        return jsonify({"error": "not a water heater"}), 400
+    started, status = train_water_heater.start_retrain(source="button")
+    if not started:
+        return jsonify({"error": "retrain already running",
+                        "status": status}), 409
+    resp = jsonify({"started": True, "status": status})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 202
 
 
 def _get_vacuum(device_id):

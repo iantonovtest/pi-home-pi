@@ -14,3 +14,4 @@ __pycache__/
 *.bak-*
 *.log
 water_heater_last_push.json
+water_heater_nn_retrain.json

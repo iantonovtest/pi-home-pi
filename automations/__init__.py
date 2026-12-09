@@ -7,6 +7,7 @@ Example:
     ]
 """
 
+from .water_heater_nn_retrain import WaterHeaterNNRetrain
 from .water_heater_weekly_push import WaterHeaterWeeklyPush
 
 # from .scheduled_on_off import ScheduledOnOff
@@ -16,6 +17,9 @@ AUTOMATIONS = [
     # Push today's learned slots to the water heater daily. Change
     # push_time / basis here, or comment out to disable the auto-push.
     WaterHeaterWeeklyPush("water_heater", push_time="00:05", basis="temp"),
+    # Retrain the water-heater NN weekly (Sunday, after the push).
+    # Rewrites ml/water_heater_nn.json only — never pushes to the ESP.
+    WaterHeaterNNRetrain("water_heater", day_of_week="sun", run_time="00:20"),
 ]
 
 

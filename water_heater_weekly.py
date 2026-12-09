@@ -88,6 +88,13 @@ THR_FLOOR_DTC = 2.0       # window threshold floor, C per occurrence
 _lock = threading.Lock()
 _cache = {}  # (device_id, basis) -> (built_at, payload)
 
+
+def invalidate_cache():
+    """Drop cached profiles (called after the NN is retrained so the new
+    weights show up on the next ?basis=nn request)."""
+    with _lock:
+        _cache.clear()
+
 _DOW_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday",
               "Friday", "Saturday", "Sunday"]
 
@@ -477,6 +484,10 @@ def weekly_profile(device_id, current_slots=None, basis="temp"):
         payload["reheatRateCPM"] = round(rate, 3)
         payload["avgRecoveryMin"] = round(sum(recs) / len(recs) / 60.0) if recs else None
         payload["recoveredSessions"] = len(recs)
+    if basis == "nn":
+        payload["nnMeta"] = {k: _meta.get(k) for k in
+                             ("trainedAt", "valBce", "corr96", "trainPos",
+                              "nBuckets", "days")}
     with _lock:
         _cache[key] = (time.time(), payload)
     return payload
