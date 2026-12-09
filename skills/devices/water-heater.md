@@ -24,6 +24,15 @@ Window detection (shared): peak hour ≥ max(floor, 1.5x weekday all-hour averag
 - Manual: `POST /api/devices/water_heater/waterheater/weekly/apply` body `{dow?, basis?}` (dow omitted = today) → `{"applied", "status"}`; `GET` on the same URL → `{"lastPush"}`.
 - Card (`waterHeaterAdvanced.js`): "push today" button + per-weekday "push" buttons (confirm dialog, disables all while in flight, refetches on completion) and a "Push to controller" row showing the last push (timestamp, weekday, source, slots). `day.dow`/`day.name`/`day.slots` are the payload keys; CSS `.wfa-pushbtn`, `.wfa-pushrow`, `.wfa-pushinfo`.
 
+## NN retrain (2026-12-09)
+`ml/train_water_heater.py` — pure-stdlib retrain of the learned NN: reads `home.db` read-only (84 d of `tempC`) → 15-min buckets → 4 circular features → draw labels → `mlp.fit` (seed 7, [4,32,16,1], 60 epochs, patience 12 — same pipeline as the original manual train) → atomic overwrite of `ml/water_heater_nn.json`. **Never pushes anything to the ESP.** Runs in a background daemon thread (singleton; 409 via the API while one is in flight); status persists in `water_heater_nn_retrain.json` (gitignored) and survives restarts — a run killed by a restart is marked idle with an error on next boot.
+- API: `GET /api/devices/water_heater/waterheater/retrain` (status + current model meta) / `POST` (start, 202).
+- Weekly cron: `WaterHeaterNNRetrain` (Sun 00:20, after the 00:05 temp-basis push) — `automations/water_heater_nn_retrain.py`.
+- Card: "Learned NN model" row (trained when, valBCE, buckets) + **retrain NN** button on the `nn` basis — 5 s poll, auto-refreshes on completion.
+- Runtime: ~19.5 min on the Pi 3 (1168 s measured), ~30 s on the PC — never run it in a foreground ssh session; use the button/API and poll.
+- After a Pi-side retrain, `water_heater_weekly.invalidate_cache()` fires so `?basis=nn` serves the new weights immediately. **The weights file is git-tracked: scp the retrained `ml/water_heater_nn.json` back to the PC checkout and commit before the next deploy** — a dirty working tree can fail the deploy's `git checkout -B`.
+- 2026-12-09 first Pi retrain (real data): valBCE 0.1014 (orig 0.1082), 96-slot corr 0.684 (orig 0.697), 7039 buckets / 189 draws.
+
 ## Control
 `mcp_home_control_set_waterheater` - setpoint, eff schedule, pwm. Ask before setting unusual setpoints (safety trip at 75 C).
 
