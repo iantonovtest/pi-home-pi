@@ -260,7 +260,11 @@ function renderRetrain(card, deviceId) {
     }
     poll();
   };
-  poll();
+  // The card is built BEFORE it is appended to the container (render.js),
+  // so a synchronous poll() would bail on the isConnected guard and the
+  // row would sit at "…" forever. Defer one tick: by then the append has
+  // happened and the first fetch lands on a connected card.
+  setTimeout(poll, 0);
 }
 
 function renderWeekly(card, data, deviceId) {
