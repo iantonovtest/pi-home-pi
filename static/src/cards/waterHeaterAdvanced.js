@@ -347,7 +347,7 @@ function renderInto(card, data, deviceId) {
   renderHeatmap(card, data);
   renderCurrent(card, data);
   renderPush(card, data, deviceId);
-  if (data.basis === "nn") renderRetrain(card, data, deviceId);
+  if (data.basis === "nn") renderRetrain(card, deviceId);
   renderWeekly(card, data, deviceId);
 
   if (data.method) {
