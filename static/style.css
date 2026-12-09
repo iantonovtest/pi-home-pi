@@ -961,3 +961,32 @@ select {
 .wfa-method {
   line-height: 1.35;
 }
+
+/* Weather card (Open-Meteo via /api/weather) */
+.weather-main {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.weather-icon {
+  font-size: 1.7rem;
+  line-height: 1;
+}
+.weather-temp {
+  font-size: 1.9rem;
+  font-weight: 600;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.weather-cond {
+  color: #ccc;
+  font-size: 0.95rem;
+}
+.weather .sensors.muted {
+  color: #888;
+  font-size: 0.85rem;
+}
+.weather-footer {
+  font-size: 0.72rem;
+  color: #777;
+}

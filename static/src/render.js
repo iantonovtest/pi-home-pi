@@ -4,6 +4,7 @@
 import { fetchDevices, reconcileDevice } from "./api.js";
 import { deviceCard } from "./cards/index.js";
 import { climateCard } from "./cards/climate.js";
+import { weatherCard } from "./cards/weather.js";
 import { livePowerCard } from "./cards/livePower.js";
 import { waterHeaterAdvancedCard } from "./cards/waterHeaterAdvanced.js";
 import { uiState, pendingChanges, pendingTs } from "./state.js";
@@ -71,6 +72,7 @@ export async function render() {
     // it's appended directly here, same as the climate overview.
     container.appendChild(livePowerCard(deviceMap));
     container.appendChild(climateCard());
+    container.appendChild(weatherCard());
   } finally {
     renderInFlight = false;
     if (renderQueued) {

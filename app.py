@@ -23,6 +23,7 @@ from agent.orchestrator import run_agent
 import network_scan
 import store
 import water_heater_weekly
+import weather
 from ml import train_water_heater
 
 app = Flask(__name__)
@@ -351,6 +352,19 @@ def api_climate_history():
         "outdoor": outdoor_series,
         "compressor": compressor,
     })
+
+
+@app.route("/api/weather")
+def api_weather():
+    """Current weather + today's forecast for the home location.
+
+    Served from a 10-minute in-memory cache (see weather.py) so the
+    dashboard's 5 s card rebuild never hits the upstream API directly.
+    """
+    data = weather.get_weather()
+    if not data.get("ok"):
+        return jsonify(data), 502
+    return jsonify(data)
 
 
 @app.route("/api/settings", methods=["GET"])
