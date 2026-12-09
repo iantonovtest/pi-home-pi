@@ -108,11 +108,18 @@ def build_dataset(points, now_ts=None, days=TRAIN_DAYS):
 
 
 def retrain(db_path=_DEFAULT_DB, weights_path=_WEIGHTS_PATH,
-            days=TRAIN_DAYS, verbose=False):
+            days=TRAIN_DAYS, verbose=False, on_progress=None):
     """Train on `days` of tempC history; atomically overwrite the weights.
     Returns a summary dict. Raises on hard failure (bad DB, too little
-    data) — the caller decides how to surface that."""
+    data) — the caller decides how to surface that.
+
+    on_progress(phase, pct, epoch, epochs): optional hook for the
+    background runner to publish live progress. pct is 0..100: the data
+    load takes the first 3%, training 3..100% by epoch (epochs=60 max,
+    so an early stop lands below 100 — the run simply ends)."""
     t0 = time.time()
+    if on_progress:
+        on_progress("loading", 1.0, 0, EPOCHS)
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         points = conn.execute(
@@ -134,9 +141,13 @@ def retrain(db_path=_DEFAULT_DB, weights_path=_WEIGHTS_PATH,
     X_tr, y_tr, X_v, y_v = X[:-n_val], y[:-n_val], X[-n_val:], y[-n_val:]
 
     m = mlp.init_mlp(SIZES, seed=SEED)
+    cb = None
+    if on_progress:
+        def cb(ep, total):
+            on_progress("training", 3.0 + 97.0 * ep / total, ep, total)
     m = mlp.fit(m, X_tr, y_tr, batch=BATCH, lr=LR, epochs=EPOCHS,
                 w_pos=1.0, val_X=X_v, val_y=y_v, patience=PATIENCE,
-                seed=SEED)
+                seed=SEED, progress_cb=cb)
     val_bce = mlp.batch_loss(m, X_v, y_v, w_pos=1.0)
 
     # Learned pooled 96-slot profile vs the true pooled draw rate.
@@ -212,7 +223,8 @@ def _read_status_file():
 
 def _default_state():
     return {"status": "idle", "startedAt": None, "finishedAt": None,
-            "error": None, "lastRun": None}
+            "error": None, "lastRun": None, "phase": None,
+            "progress": None, "epoch": None, "epochs": None}
 
 
 _state = _read_status_file() or _default_state()
@@ -242,22 +254,31 @@ def _model_info():
 
 def _run_retrain(source, days):
     t0 = time.time()
+    def on_progress(phase, pct, epoch, epochs):
+        with _state_lock:
+            _state.update(phase=phase, progress=round(pct, 1),
+                          epoch=epoch, epochs=epochs)
+        _write_status()
     try:
-        res = retrain(_DEFAULT_DB, _WEIGHTS_PATH, days=days)
+        res = retrain(_DEFAULT_DB, _WEIGHTS_PATH, days=days,
+                      on_progress=on_progress)
         run = {"ts": int(time.time()), "ok": True, "source": source,
                "seconds": res["seconds"], "valBce": res["valBce"],
                "rows": res["rows"], "positives": res["positives"],
                "error": None}
         with _state_lock:
             _state.update(status="idle", finishedAt=int(time.time()),
-                          error=None, lastRun=run)
+                          error=None, lastRun=run, phase=None,
+                          progress=None, epoch=None, epochs=None)
     except Exception as exc:
         with _state_lock:
             _state.update(status="idle", finishedAt=int(time.time()),
                           lastRun={"ts": int(time.time()), "ok": False,
                                    "source": source,
                                    "seconds": round(time.time() - t0, 1),
-                                   "error": repr(exc)})
+                                   "error": repr(exc)},
+                          phase=None, progress=None, epoch=None,
+                          epochs=None)
     _write_status()
     # Make ?basis=nn reflect the fresh weights right away (server keeps a
     # 30-min profile cache).
@@ -274,7 +295,8 @@ def start_retrain(source="button", days=TRAIN_DAYS):
         if _state.get("status") == "running":
             return False, dict(_state)
         _state.update(status="running", startedAt=int(time.time()),
-                      finishedAt=None, error=None)
+                      finishedAt=None, error=None, phase="loading",
+                      progress=0.0, epoch=0, epochs=EPOCHS)
     _write_status()
     threading.Thread(target=_run_retrain, args=(source, days),
                      daemon=True).start()

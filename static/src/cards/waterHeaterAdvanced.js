@@ -178,6 +178,12 @@ function renderRetrain(card, deviceId) {
     "history (takes ~10-25 min on the Pi). Only rewrites the weights — " +
     "nothing is pushed to the controller.";
   row.appendChild(b);
+  const bar = document.createElement("div");
+  bar.className = "wfa-retrainbar";
+  bar.style.display = "none";
+  const fill = document.createElement("i");
+  bar.appendChild(fill);
+  row.appendChild(bar);
   card.appendChild(row);
 
   const poll = () => {
@@ -197,8 +203,16 @@ function renderRetrain(card, deviceId) {
         let txt;
         if (running) {
           const d = new Date((j.startedAt || 0) * 1000);
-          txt = `retraining\u2026 started ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+          const pct = (typeof j.progress === "number")
+            ? Math.round(j.progress) : null;
+          const ep = (typeof j.epoch === "number" && j.epochs)
+            ? ` ${j.epoch}/${j.epochs} ` : " ";
+          txt = `retraining\u2026 ` + (pct !== null ? `${pct}%${ep}\u00b7 ` : "") +
+            `started ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+          bar.style.display = "";
+          fill.style.width = (pct !== null ? pct : 0) + "%";
         } else {
+          bar.style.display = "none";
           const m = j.model || {};
           if (!m.trainedAt) {
             txt = "no model info";

@@ -66,7 +66,8 @@ def _deep_b(b):
 
 
 def fit(m, X, y, batch=128, lr=0.01, epochs=60, w_pos=1.0,
-        val_X=None, val_y=None, patience=12, seed=7, verbose=False):
+        val_X=None, val_y=None, patience=12, seed=7, verbose=False,
+        progress_cb=None):
     rnd = random.Random(seed)
     n = len(X)
     nw = len(m["w"])
@@ -77,6 +78,8 @@ def fit(m, X, y, batch=128, lr=0.01, epochs=60, w_pos=1.0,
     idx = list(range(n))
     for ep in range(epochs):
         rnd.shuffle(idx)
+        if progress_cb:
+            progress_cb(ep, epochs)
         for s in range(0, n, batch):
             bidx = idx[s:s + batch]
             gw = [[[0.0] * len(m["w"][L][0]) for _ in m["w"][L]] for L in range(nw)]
