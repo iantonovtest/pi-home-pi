@@ -153,10 +153,10 @@ function renderPush(card, data, deviceId) {
 }
 
 // Learned-NN row: when the model was last trained + a button that
-// retrains it on the Pi (background thread, ~1-5 min). Polls the status
-// endpoint while a run is in flight and refreshes the card when it
-// finishes. Retraining only rewrites the weights — nothing is ever
-// pushed to the controller.
+// retrains it on the Pi (background thread, ~10-25 min on the Pi 3).
+// Polls the status endpoint while a run is in flight and refreshes the
+// card when it finishes. Retraining only rewrites the weights — nothing
+// is ever pushed to the controller.
 let retrainTimer = null;
 function renderRetrain(card, deviceId) {
   if (retrainTimer) { clearInterval(retrainTimer); retrainTimer = null; }
@@ -175,8 +175,8 @@ function renderRetrain(card, deviceId) {
   b.type = "button";
   b.textContent = "retrain NN";
   b.title = "Retrain on the Pi from the last 84 days of tank-temperature " +
-    "history (~1-5 min). Only rewrites the weights — nothing is pushed " +
-    "to the controller.";
+    "history (takes ~10-25 min on the Pi). Only rewrites the weights — " +
+    "nothing is pushed to the controller.";
   row.appendChild(b);
   card.appendChild(row);
 

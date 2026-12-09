@@ -801,8 +801,8 @@ def api_waterheater_retrain_status(device_id):
 
 @app.route("/api/devices/<device_id>/waterheater/retrain", methods=["POST"])
 def api_waterheater_retrain(device_id):
-    """Start an NN retrain in the background (~1-5 min on the Pi). It only
-    rewrites ml/water_heater_nn.json — never pushes anything to the ESP."""
+    """Start an NN retrain in the background (~10-25 min on the Pi 3). It
+    only rewrites ml/water_heater_nn.json — never pushes to the ESP."""
     device = devices.get(device_id)
     if device is None:
         return jsonify({"error": "unknown device"}), 404
