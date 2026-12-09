@@ -3,7 +3,8 @@
 Retrains ml/water_heater_nn.json from the last 84 days of tank
 temperature history in home.db — the exact pipeline the manual
 dashboard button uses (POST .../waterheater/retrain). Runs in a
-background thread; live progress is served by
+separate python process (so the GIL-bound training can't starve the
+UI); live progress is served by
 GET /api/devices/<id>/waterheater/retrain and persisted in
 water_heater_nn_retrain.json.
 

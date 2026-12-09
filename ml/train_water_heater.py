@@ -20,8 +20,8 @@ training:
 
 Entry points:
   retrain(db_path, weights_path, days)   — foreground, returns summary
-  start_retrain(source, days)            — background thread, singleton
-  retrain_status()                       — {status, startedAt, lastRun, model}
+  start_retrain(source, days)            — separate process, singleton
+  retrain_status()                       — {status, progress, pid, lastRun, model}
 
 CLI:  python3 -m ml.train_water_heater [--db P] [--weights P] [--days N]
 """
@@ -31,6 +31,8 @@ import json
 import math
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 
@@ -208,14 +210,29 @@ def retrain(db_path=_DEFAULT_DB, weights_path=_WEIGHTS_PATH,
 _state_lock = threading.Lock()
 
 
+def _pid_alive(pid):
+    """os.kill(pid, 0) liveness check (the child runs as the same user)."""
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _read_status_file():
     try:
         with open(_STATUS_FILE) as f:
             st = json.load(f)
-        # A "running" flag left behind by a dead process is stale.
+        # A "running" flag left behind by a dead process is stale — but an
+        # orphaned child (the app was restarted, the retrain kept going)
+        # is still alive: trust its pid.
         if st.get("status") == "running":
-            st["status"] = "idle"
-            st["error"] = st.get("error") or "previous run died (app restart?)"
+            pid = st.get("pid")
+            if not (pid and _pid_alive(pid)):
+                st["status"] = "idle"
+                st["error"] = st.get("error") or "previous run died (app restart?)"
         return st
     except (OSError, ValueError):
         return None
@@ -224,10 +241,13 @@ def _read_status_file():
 def _default_state():
     return {"status": "idle", "startedAt": None, "finishedAt": None,
             "error": None, "lastRun": None, "phase": None,
-            "progress": None, "epoch": None, "epochs": None}
+            "progress": None, "epoch": None, "epochs": None,
+            "pid": None}
 
 
 _state = _read_status_file() or _default_state()
+_proc = None  # Popen of our own child retrain (this app process only)
+_last_running = False
 
 
 def _write_status():
@@ -290,23 +310,68 @@ def _run_retrain(source, days):
 
 
 def start_retrain(source="button", days=TRAIN_DAYS):
-    """Start a background retrain. Returns (started, status_snapshot)."""
+    """Start a background retrain in a SEPARATE python process.
+
+    Training is CPU-bound pure Python; running it in a thread would hold
+    the GIL and starve the dashboard/samplers for the whole run, so the
+    app spawns `python -m ml.train_water_heater` and the two processes
+    coordinate through the status file (the child writes progress + pid).
+    Returns (started, status_snapshot).
+    """
+    global _proc
     with _state_lock:
         if _state.get("status") == "running":
             return False, dict(_state)
         _state.update(status="running", startedAt=int(time.time()),
                       finishedAt=None, error=None, phase="loading",
-                      progress=0.0, epoch=0, epochs=EPOCHS)
+                      progress=0.0, epoch=0, epochs=EPOCHS, pid=None)
     _write_status()
-    threading.Thread(target=_run_retrain, args=(source, days),
-                     daemon=True).start()
+    with _state_lock:
+        _proc = subprocess.Popen(
+            [sys.executable, "-m", "ml.train_water_heater",
+             "--source", source, "--days", str(days)],
+            cwd=_REPO_ROOT,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
     return True, dict(_state)
 
 
 def retrain_status():
-    """Snapshot for the API/UI: run state + current model info."""
-    with _state_lock:
-        st = dict(_state)
+    """Snapshot for the API/UI: run state (from the status file) + model info."""
+    global _last_running
+    st = _read_status_file()
+    if st is None:
+        with _state_lock:
+            st = dict(_state)
+    else:
+        with _state_lock:
+            _state.update(st)
+    if st.get("status") == "running":
+        # Dead-child detection: our own Popen exited without writing idle
+        # (hard kill, e.g. OOM), or after an app restart there is no Popen
+        # and the recorded pid is gone.
+        with _state_lock:
+            proc = _proc
+        pid = st.get("pid")
+        dead = (proc is not None and proc.poll() is not None) or \
+               (pid and proc is None and not _pid_alive(pid))
+        if dead:
+            st.update(status="idle", finishedAt=int(time.time()),
+                      error=st.get("error") or "retrain process was killed",
+                      phase=None, progress=None, epoch=None, epochs=None)
+            with _state_lock:
+                _state.update(st)
+            _write_status()
+    if st.get("status") == "running":
+        _last_running = True
+    elif _last_running:
+        _last_running = False
+        # run just finished -> drop any cached NN schedule
+        try:
+            import water_heater_weekly
+            water_heater_weekly.invalidate_cache()
+        except Exception:
+            pass
     st["model"] = _model_info()
     return st
 
@@ -316,9 +381,30 @@ def main():
     ap.add_argument("--db", default=_DEFAULT_DB)
     ap.add_argument("--weights", default=_WEIGHTS_PATH)
     ap.add_argument("--days", type=int, default=TRAIN_DAYS)
+    ap.add_argument("--source", default="cli",
+                    help="run-source tag for the status log (cli/button/cron)")
     args = ap.parse_args()
-    res = retrain(args.db, args.weights, days=args.days, verbose=True)
-    print(json.dumps(res, indent=1))
+    if args.db != _DEFAULT_DB or args.weights != _WEIGHTS_PATH:
+        # standalone mode: explicit paths, foreground, no status tracking
+        res = retrain(args.db, args.weights, days=args.days, verbose=True)
+        print(json.dumps(res, indent=1))
+        return
+    # default paths: the in-app retrain worker. The app spawns this as a
+    # subprocess (`python -m ml.train_water_heater --source X --days N`);
+    # publish the run through the status file, including our own pid so
+    # the app can tell a live (or even orphaned) run from a dead one.
+    with _state_lock:
+        if _state.get("status") == "running":
+            pid = _state.get("pid")
+            if pid and _pid_alive(pid):
+                print(f"retrain already running (pid {pid})")
+                sys.exit(3)
+        _state.update(status="running", startedAt=int(time.time()),
+                      finishedAt=None, error=None, phase="loading",
+                      progress=0.0, epoch=0, epochs=EPOCHS,
+                      pid=os.getpid())
+    _write_status()
+    _run_retrain(args.source, args.days)
 
 
 if __name__ == "__main__":
