@@ -1,0 +1,12 @@
+#!/bin/sh
+# Kiosk dashboard: wait for the home-control web server, then show /display.
+# Install to ~/.config/labwc/autostart (must be executable).
+until curl -sf -o /dev/null http://localhost:8080/display; do
+    sleep 2
+done
+exec chromium-browser --kiosk \
+    --noerrdialogs --disable-infobars --no-first-run \
+    --disable-session-crashed-bubble --disable-translate \
+    --check-for-update-interval=31536000 \
+    --password-store=basic \
+    http://localhost:8080/display
