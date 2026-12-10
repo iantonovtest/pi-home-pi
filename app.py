@@ -201,6 +201,12 @@ def _sample_all_devices():
     for device_id, device in devices.items():
         try:
             status = device.status()
+            # Poll results feed the DSI display's activity log; without this
+            # the log only shows manual commands and sits empty between them.
+            device_activity.record(
+                device_id, "poll",
+                "on" if status.get("on") else "off", ok=True,
+            )
             # The AC units are a multi-split system sharing one outdoor
             # compressor, so every indoor unit reports the *same* compressor
             # frequency. Only persist it from the one designated unit
@@ -217,6 +223,9 @@ def _sample_all_devices():
                     status.pop("todayEnergyKwhEstimate", None)
             store.record_status(device_id, status)
         except Exception as exc:  # never let one device break the sampler
+            device_activity.record(
+                device_id, "poll", "", ok=False, error=type(exc).__name__
+            )
             print(f"[sampler] {device_id} failed: {exc}")
 
 
