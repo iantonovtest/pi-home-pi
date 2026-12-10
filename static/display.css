@@ -2,8 +2,8 @@
 
 .display-body {
     margin: 0;
-    width: 480px;
-    height: 800px;
+    width: 100vw;
+    height: 100vh;
     overflow: hidden;
     background: #10141c;
     color: #e8ecf3;
@@ -33,7 +33,7 @@
 
 .disp-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 10px;
     padding: 0 14px;
 }
