@@ -1,0 +1,124 @@
+/* DSI display (480x800 portrait) — dashboard styles. */
+
+.display-body {
+    margin: 0;
+    width: 480px;
+    height: 800px;
+    overflow: hidden;
+    background: #10141c;
+    color: #e8ecf3;
+    font-family: system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+}
+
+.disp-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 14px 18px 8px;
+}
+
+.disp-title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+.disp-clock {
+    font-size: 22px;
+    font-variant-numeric: tabular-nums;
+    color: #9fb3d1;
+}
+
+.disp-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 0 14px;
+}
+
+.tile {
+    background: #1a2130;
+    border-radius: 10px;
+    padding: 10px 12px;
+}
+
+.tile-label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #8296b3;
+}
+
+.tile-value {
+    font-size: 26px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+}
+
+.tile-small {
+    font-size: 17px;
+    line-height: 39px;
+}
+
+.tile-bar {
+    height: 5px;
+    background: #0c1018;
+    border-radius: 3px;
+    margin-top: 6px;
+    overflow: hidden;
+}
+
+.tile-fill {
+    height: 100%;
+    width: 0;
+    background: #4f8ef7;
+    border-radius: 3px;
+    transition: width .4s;
+}
+
+.tile-fill.hot { background: #f76a4f; }
+.tile-fill.warm { background: #f7b84f; }
+
+.disp-log {
+    flex: 1;
+    margin: 12px 14px 14px;
+    background: #1a2130;
+    border-radius: 10px;
+    padding: 10px 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.disp-log-title {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #8296b3;
+    margin-bottom: 6px;
+}
+
+.disp-log-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    flex: 1;
+    font-size: 13px;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+}
+
+.disp-log-list li {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-bottom: 1px solid #232c3e;
+}
+
+.disp-log-list li .t { color: #8296b3; margin-right: 6px; }
+.disp-log-list li .d { color: #6fd39a; font-weight: 600; margin-right: 4px; }
+.disp-log-list li.err .d { color: #f76a4f; }

@@ -13,7 +13,7 @@ import time
 
 import requests
 
-from .base import Device
+from .base import Device, _log_device_call
 
 try:
     import store
@@ -66,6 +66,7 @@ class WaterHeaterDevice(Device):
         self._sched_cache = (now, data)
         return data
 
+    @_log_device_call("set_schedule")
     def set_schedule(self, slots):
         """Write up to 6 slots to the controller, one slot per call:
         /api/schedule/set?i=<idx>&active=0|1&hour=H&minute=M&setpoint=S&enabled=0|1
@@ -116,6 +117,7 @@ class WaterHeaterDevice(Device):
         self._sched_cache = None
         return self.schedule()
 
+    @_log_device_call("set")
     def _set(self, **params):
         def do_request():
             resp = requests.get(self.base_url + "/api/set", params=params, timeout=self.timeout)

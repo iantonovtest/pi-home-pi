@@ -17,7 +17,7 @@ import time
 from miio import RoborockVacuum
 from miio.exceptions import DeviceException
 
-from .base import Device
+from .base import Device, _log_device_call
 
 try:
     from vacuum_map import XiaomiCloudConnector
@@ -153,9 +153,11 @@ class VacuumDevice(Device):
                 return {}
         return self._fan_presets
 
+    @_log_device_call("turn_on")
     def turn_on(self):
         self._device.resume_or_start()
 
+    @_log_device_call("turn_off")
     def turn_off(self):
         self._device.stop()
 
@@ -170,18 +172,21 @@ class VacuumDevice(Device):
                     pass
             return False
 
+    @_log_device_call("action")
     def do_action(self, action):
         method_name = ACTIONS.get(action)
         if not method_name:
             raise ValueError(f"unknown vacuum action '{action}'")
         getattr(self._device, method_name)()
 
+    @_log_device_call("fan")
     def set_fan_speed(self, preset_name):
         presets = self._presets()
         if preset_name not in presets:
             raise ValueError(f"unknown fan speed preset '{preset_name}'")
         self._device.set_fan_speed_preset(presets[preset_name])
 
+    @_log_device_call("child_lock")
     def set_child_lock(self, enabled):
         self._device.set_child_lock(bool(enabled))
 
@@ -205,6 +210,7 @@ class VacuumDevice(Device):
                     rooms.append({"id": entry, "name": f"Room {entry}"})
         return rooms
 
+    @_log_device_call("rooms")
     def clean_rooms(self, segment_ids):
         """Clean the given room segment IDs."""
         if not segment_ids:
@@ -212,6 +218,7 @@ class VacuumDevice(Device):
         segments = [int(s) for s in segment_ids]
         self._device.segment_clean(segments)
 
+    @_log_device_call("zones")
     def clean_zones(self, zones):
         """Clean rectangular zones. Each zone: [x1, y1, x2, y2, iterations]
         (coordinates in the vacuum's internal mm grid).
@@ -220,6 +227,7 @@ class VacuumDevice(Device):
             raise ValueError("no zones specified")
         self._device.zoned_clean(zones)
 
+    @_log_device_call("spot")
     def spot_clean(self):
         self._device.spot()
 

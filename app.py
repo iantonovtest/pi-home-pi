@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import wraps
 
 from flask import Flask, Response, jsonify, render_template, request
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -22,9 +23,11 @@ from automations import register_all
 from agent.orchestrator import run_agent
 import network_scan
 import store
+import system_stats
 import water_heater_weekly
 import weather
 from ml import train_water_heater
+import device_activity
 
 app = Flask(__name__)
 
@@ -229,9 +232,30 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/api/dashboard")
+def api_dashboard():
+    """A compact endpoint for the DSI display; no device polling is triggered."""
+    return jsonify(system_stats.get_metrics())
+
+
+@app.route("/api/device-activity")
+def api_device_activity():
+    """Recent device calls. Pass ``since`` (epoch seconds) for incremental fetches."""
+    try:
+        since = float(request.args.get("since") or 0)
+    except ValueError:
+        since = 0
+    return jsonify({"entries": device_activity.entries(since, limit=120)})
+
+
 @app.route("/agent")
 def agent_page():
     return render_template("agent.html")
+
+
+@app.route("/display")
+def display_page():
+    return render_template("display.html")
 
 
 @app.route("/api/agent/chat", methods=["POST"])

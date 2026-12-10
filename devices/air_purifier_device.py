@@ -22,7 +22,7 @@ from miio.integrations.airpurifier.zhimi.airpurifier_miot import (
     OperationMode,
 )
 
-from .base import Device
+from .base import Device, _log_device_call
 
 MODE_TO_ENUM = {
     "auto": OperationMode.Auto,
@@ -78,6 +78,7 @@ class AirPurifierDevice(Device):
                 last_exc = exc
         raise last_exc
 
+    @_log_device_call("turn_on")
     def turn_on(self):
         try:
             self._device.on()
@@ -87,6 +88,7 @@ class AirPurifierDevice(Device):
             else:
                 raise AirPurifierUnavailable(str(exc)) from exc
 
+    @_log_device_call("turn_off")
     def turn_off(self):
         try:
             self._device.off()
@@ -102,6 +104,7 @@ class AirPurifierDevice(Device):
         except DeviceException:
             return bool(self._last_status and self._last_status.get("on"))
 
+    @_log_device_call("apply")
     def apply(self, pow=None, mode=None, favorite_level=None, led=None, buzzer=None, child_lock=None):
         """Partial-update style control, matching the pattern used by the
         other "advanced" devices in this project.

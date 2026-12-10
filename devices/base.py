@@ -9,8 +9,10 @@ To add a new device type:
 
 import errno
 import time
+from functools import wraps
 from urllib.parse import urlsplit, urlunsplit
 
+import device_activity
 import network_scan
 import store
 
@@ -51,6 +53,53 @@ def replace_host_in_url(url, new_ip):
     return urlunsplit((parts.scheme, new_netloc, parts.path, parts.query, parts.fragment))
 
 
+def _safe_detail(value):
+    """Keep display details short and never expose credentials or URLs."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (list, tuple, set, dict)):
+        return str(len(value)) + " items"
+    text = str(value).strip()
+    if len(text) > 80:
+        text = text[:77] + "..."
+    return text
+
+
+def _command_details(name, args, kwargs):
+    """Build a compact, credential-free detail string for an API call."""
+    sensitive = {"token", "psk", "password", "pass", "auth", "secret", "key", "url", "uri"}
+    parts = []
+    for key, value in kwargs.items():
+        if key not in sensitive:
+            parts.append(f"{key}={_safe_detail(value)}")
+    for value in args:
+        parts.append(_safe_detail(value))
+    return ", ".join(p for p in parts if p)
+
+
+def _log_device_call(action):
+    """Decorates device operations so all dashboard and automation calls appear
+    in the DSI display log. Poll/status methods are deliberately not wrapped."""
+    def decorator(method):
+        @wraps(method)
+        def wrapper(self, *args, **kwargs):
+            detail = _command_details(action, args, kwargs)
+            try:
+                result = method(self, *args, **kwargs)
+            except Exception as exc:
+                device_activity.record(
+                    self.id, action, detail, ok=False, error=type(exc).__name__)
+                raise
+            device_activity.record(self.id, action, detail, ok=True)
+            return result
+        return wrapper
+    return decorator
+
+
 class Device:
     # Override in subclasses that support extra capabilities. The frontend
     # uses this to decide which card layout to render for a device.
@@ -77,15 +126,18 @@ class Device:
         self.mac = config.get("mac")
         self._last_resolve_attempt = 0
 
+    @_log_device_call("turn_on")
     def turn_on(self):
         raise NotImplementedError
 
+    @_log_device_call("turn_off")
     def turn_off(self):
         raise NotImplementedError
 
     def is_on(self) -> bool:
         raise NotImplementedError
 
+    @_log_device_call("toggle")
     def toggle(self):
         if self.is_on():
             self.turn_off()
@@ -99,6 +151,7 @@ class Device:
         """
         raise NotImplementedError
 
+    @_log_device_call("send_command")
     def send_command(self, command):
         """Override in subclasses with is_remote = True. Sends a named
         remote-control button press (e.g. "Home", "VolumeUp", "Up").

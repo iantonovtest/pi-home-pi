@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=480, height=800, initial-scale=1">
+<title>Home Dashboard</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/display.css">
+</head>
+<body class="display-body">
+  <header class="disp-header">
+    <div class="disp-title">Home</div>
+    <div class="disp-clock" id="clock">--:--</div>
+  </header>
+
+  <section class="disp-grid">
+    <div class="tile"><div class="tile-label">CPU</div><div class="tile-value" id="cpu">–</div><div class="tile-bar"><div class="tile-fill" id="cpu-bar"></div></div></div>
+    <div class="tile"><div class="tile-label">Temp</div><div class="tile-value" id="temp">–</div><div class="tile-bar"><div class="tile-fill" id="temp-bar"></div></div></div>
+    <div class="tile"><div class="tile-label">Memory</div><div class="tile-value" id="mem">–</div><div class="tile-bar"><div class="tile-fill" id="mem-bar"></div></div></div>
+    <div class="tile"><div class="tile-label">SD card</div><div class="tile-value" id="sd">–</div><div class="tile-bar"><div class="tile-fill" id="sd-bar"></div></div></div>
+    <div class="tile"><div class="tile-label">IP</div><div class="tile-value tile-small" id="ip">–</div></div>
+    <div class="tile"><div class="tile-label">Disk I/O</div><div class="tile-value tile-small" id="io">–</div></div>
+  </section>
+
+  <section class="disp-log">
+    <div class="disp-log-title">Device API calls</div>
+    <ul id="log" class="disp-log-list"></ul>
+  </section>
+
+  <script src="/static/src/display.js"></script>
+</body>
+</html>

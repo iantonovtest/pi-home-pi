@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from .base import Device
+from .base import Device, _log_device_call
 
 _IRCC_SOAP_TEMPLATE = """<?xml version="1.0"?>
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
@@ -88,9 +88,11 @@ class BraviaDevice(Device):
         except (requests.RequestException, RuntimeError, IndexError, KeyError):
             return False
 
+    @_log_device_call("turn_on")
     def turn_on(self):
         self._post("system", "setPowerStatus", [{"status": True}])
 
+    @_log_device_call("turn_off")
     def turn_off(self):
         self._post("system", "setPowerStatus", [{"status": False}])
 
@@ -103,6 +105,7 @@ class BraviaDevice(Device):
                 return {}
         return self._remote_commands
 
+    @_log_device_call("send_command")
     def send_command(self, command):
         commands = self._get_remote_commands()
         code = commands.get(command)
@@ -146,6 +149,7 @@ class BraviaDevice(Device):
                 return {}
         return self._app_list
 
+    @_log_device_call("open_app")
     def open_app(self, uri):
         self._post("appControl", "setActiveApp", [{"uri": uri}])
 
@@ -188,9 +192,11 @@ class BraviaDevice(Device):
         self._channel_list = channels
         return self._channel_list
 
+    @_log_device_call("channel")
     def change_channel(self, uri):
         self._post("avContent", "setPlayContent", [{"uri": uri}])
 
+    @_log_device_call("epg_scan")
     def start_epg_scan(self, settle_seconds=2.0):
         """Scans the "now playing" program on every channel by switching
         through them one by one. There is no local API for retrieving
@@ -249,6 +255,7 @@ class BraviaDevice(Device):
     def get_epg_state(self):
         return self._epg_state
 
+    @_log_device_call("cancel_epg_scan")
     def cancel_epg_scan(self):
         self._epg_state["cancelled"] = True
 

@@ -18,7 +18,7 @@ Config fields (in config.json):
 
 import requests
 
-from .base import Device
+from .base import Device, _log_device_call
 
 # AC operating mode <-> Daikin numeric mode code.
 # 0, 1 and 7 are all reported as "auto" by the unit; we always *write* 0.
@@ -109,6 +109,7 @@ class DaikinDevice(Device):
         }
         return self._static_info
 
+    @_log_device_call("apply")
     def apply(self, pow=None, mode=None, temp=None, fan_rate=None, fan_dir=None):
         """Merges the requested changes on top of current state and writes
         them back. Any argument left as None keeps its current value.

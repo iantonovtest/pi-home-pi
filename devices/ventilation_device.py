@@ -21,7 +21,7 @@ import time
 
 import requests
 
-from .base import Device
+from .base import Device, _log_device_call
 
 
 class VentilationDevice(Device):
@@ -52,16 +52,20 @@ class VentilationDevice(Device):
             return resp.json()
         return self.request_with_reresolve(do_request, requests.RequestException)
 
+    @_log_device_call("turn_on")
     def turn_on(self):
         self._post_control({"mode": "manual", "fanOn": True, "speedHigh": self.speed_high})
 
+    @_log_device_call("turn_off")
     def turn_off(self):
         self._post_control({"mode": "manual", "fanOn": False, "speedHigh": self.speed_high})
 
+    @_log_device_call("auto")
     def set_auto(self):
         """Hand control back to the device's own humidity/light logic."""
         self._post_control({"mode": "auto"})
 
+    @_log_device_call("mode")
     def set_mode(self, mode, speed_high=None, fan_on=None):
         """mode: "auto" or "manual". speed_high/fan_on are only meaningful
         (and optional) when switching to "manual".
@@ -91,6 +95,7 @@ class VentilationDevice(Device):
         except requests.RequestException:
             return {}
 
+    @_log_device_call("settings")
     def update_settings(self, **settings):
         def do_request():
             resp = requests.post(

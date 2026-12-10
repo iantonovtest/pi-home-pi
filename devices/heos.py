@@ -53,7 +53,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from .base import Device
+from .base import Device, _log_device_call
 
 HEOS_PORT = 1255
 AVR_PORT = 23
@@ -212,9 +212,11 @@ class HeosDevice(Device):
         _, params = self._call(f"heos://player/get_play_state?pid={self._get_pid()}")
         return params.get("state") == "play"
 
+    @_log_device_call("turn_on")
     def turn_on(self):
         self._call(f"heos://player/set_play_state?pid={self._get_pid()}&state=play")
 
+    @_log_device_call("turn_off")
     def turn_off(self):
         self._call(f"heos://player/set_play_state?pid={self._get_pid()}&state=pause")
 
@@ -281,6 +283,7 @@ class HeosDevice(Device):
             time.sleep(1.0)
         return last
 
+    @_log_device_call("send_command")
     def send_command(self, command):
         if command == "VolumeUp":
             self.set_volume(self._get_level() + _RELATIVE_VOLUME_STEP)
@@ -340,6 +343,7 @@ class HeosDevice(Device):
         else:
             raise ValueError(f"unknown HEOS command '{command}'")
 
+    @_log_device_call("volume")
     def set_volume(self, level):
         level = max(0, min(100, int(level)))
         self._call(f"heos://player/set_volume?pid={self._get_pid()}&level={level}")
