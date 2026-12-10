@@ -1,7 +1,12 @@
 /* DSI display (480x800 portrait) — dashboard styles. */
 
+/* NOTE: this page also loads the main /static/style.css, whose
+   `body { padding: 2rem }` rule otherwise inflates this content-box
+   body to 864x544 on the 800x480 panel, clipping the right/bottom. */
 .display-body {
+    box-sizing: border-box;
     margin: 0;
+    padding: 0;
     width: 100vw;
     height: 100vh;
     overflow: hidden;
@@ -42,6 +47,8 @@
     background: #1a2130;
     border-radius: 10px;
     padding: 10px 12px;
+    min-width: 0;
+    overflow: hidden;
 }
 
 .tile-label {
@@ -56,6 +63,9 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .tile-small {
@@ -84,6 +94,7 @@
 
 .disp-log {
     flex: 1;
+    min-height: 0;
     margin: 12px 14px 14px;
     background: #1a2130;
     border-radius: 10px;
