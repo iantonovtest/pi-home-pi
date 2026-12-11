@@ -45,7 +45,7 @@ TRAIN_DAYS = 84       # 12 weeks of history (same window as weekly_profile)
 VAL_FRAC = 0.15       # chronological train/val split (val = most recent)
 SIZES = [4, 32, 16, 1]
 SEED = 7
-EPOCHS = 60
+EPOCHS = 100
 BATCH = 128
 LR = 0.01
 PATIENCE = 12
@@ -117,7 +117,7 @@ def retrain(db_path=_DEFAULT_DB, weights_path=_WEIGHTS_PATH,
 
     on_progress(phase, pct, epoch, epochs): optional hook for the
     background runner to publish live progress. pct is 0..100: the data
-    load takes the first 3%, training 3..100% by epoch (epochs=60 max,
+    load takes the first 3%, training 3..100% by epoch (epochs=100 max,
     so an early stop lands below 100 — the run simply ends)."""
     t0 = time.time()
     if on_progress:
