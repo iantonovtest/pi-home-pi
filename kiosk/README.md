@@ -3,6 +3,19 @@
 Shows `http://localhost:8080/display` fullscreen on the DSI panel via
 labwc + chromium, started at boot on tty1.
 
+## Display page tabs
+`/display` (`templates/display.html` + `static/src/display.js`) has two tabs
+in its header:
+- **System** — the original metrics tiles (CPU/temp/mem/SD/IP/disk I/O) plus
+  the Device API calls log.
+- **Home** — embeds the main dashboard (`/`) in an iframe so the device
+  control cards show; `display.js` hides the embedded `.page-header` and
+  lazy-loads the iframe on first tap.
+
+The chosen tab is remembered in `localStorage` (`displayTab`) and can be
+forced with a `#system` / `#home` URL hash. After editing the display
+template/CSS/JS, restart `home-display` so chromium drops its cached copy.
+
 ## Files
 - `home-display.service` — systemd unit, runs labwc as `ivo` on /dev/tty1.
 - `labwc-autostart` — labwc autostart script; waits for the web server,
