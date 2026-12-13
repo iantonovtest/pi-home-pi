@@ -1,4 +1,4 @@
-/* DSI display (480x800 portrait) — dashboard styles. */
+/* DSI display (800x480) — dashboard styles. */
 
 /* NOTE: this page also loads the main /static/style.css, whose
    `body { padding: 2rem }` rule otherwise inflates this content-box
@@ -20,7 +20,7 @@
 .disp-header {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
     padding: 14px 18px 8px;
 }
 
@@ -133,3 +133,43 @@
 .disp-log-list li .t { color: #8296b3; margin-right: 6px; }
 .disp-log-list li .d { color: #6fd39a; font-weight: 600; margin-right: 4px; }
 .disp-log-list li.err .d { color: #f76a4f; }
+
+/* Tabs (System / Home) */
+.disp-tabs {
+    display: flex;
+    gap: 8px;
+}
+
+.disp-tab {
+    appearance: none;
+    background: #1a2130;
+    border: 1px solid #232c3e;
+    border-radius: 8px;
+    color: #9fb3d1;
+    cursor: pointer;
+    font: 600 15px/1 system-ui, sans-serif;
+    padding: 12px 24px;
+}
+
+.disp-tab.active {
+    background: #4f8ef7;
+    border-color: #4f8ef7;
+    color: #ffffff;
+}
+
+/* One tab page visible at a time; the hidden one stops painting. */
+.disp-page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.disp-page[hidden] { display: none; }
+
+#home-frame {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    background: #10141c;
+}

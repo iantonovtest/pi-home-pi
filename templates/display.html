@@ -9,22 +9,31 @@
 </head>
 <body class="display-body">
   <header class="disp-header">
-    <div class="disp-title">Home</div>
+    <nav class="disp-tabs">
+      <button type="button" class="disp-tab active" data-tab="system">System</button>
+      <button type="button" class="disp-tab" data-tab="home">Home</button>
+    </nav>
     <div class="disp-clock" id="clock">--:--</div>
   </header>
 
-  <section class="disp-grid">
-    <div class="tile"><div class="tile-label">CPU</div><div class="tile-value" id="cpu">–</div><div class="tile-bar"><div class="tile-fill" id="cpu-bar"></div></div></div>
-    <div class="tile"><div class="tile-label">Temp</div><div class="tile-value" id="temp">–</div><div class="tile-bar"><div class="tile-fill" id="temp-bar"></div></div></div>
-    <div class="tile"><div class="tile-label">Memory</div><div class="tile-value" id="mem">–</div><div class="tile-bar"><div class="tile-fill" id="mem-bar"></div></div></div>
-    <div class="tile"><div class="tile-label">SD card</div><div class="tile-value" id="sd">–</div><div class="tile-bar"><div class="tile-fill" id="sd-bar"></div></div></div>
-    <div class="tile"><div class="tile-label">IP</div><div class="tile-value tile-small" id="ip">–</div></div>
-    <div class="tile"><div class="tile-label">Disk I/O</div><div class="tile-value tile-small" id="io">–</div></div>
+  <section class="disp-page" id="tab-system">
+    <section class="disp-grid">
+      <div class="tile"><div class="tile-label">CPU</div><div class="tile-value" id="cpu">–</div><div class="tile-bar"><div class="tile-fill" id="cpu-bar"></div></div></div>
+      <div class="tile"><div class="tile-label">Temp</div><div class="tile-value" id="temp">–</div><div class="tile-bar"><div class="tile-fill" id="temp-bar"></div></div></div>
+      <div class="tile"><div class="tile-label">Memory</div><div class="tile-value" id="mem">–</div><div class="tile-bar"><div class="tile-fill" id="mem-bar"></div></div></div>
+      <div class="tile"><div class="tile-label">SD card</div><div class="tile-value" id="sd">–</div><div class="tile-bar"><div class="tile-fill" id="sd-bar"></div></div></div>
+      <div class="tile"><div class="tile-label">IP</div><div class="tile-value tile-small" id="ip">–</div></div>
+      <div class="tile"><div class="tile-label">Disk I/O</div><div class="tile-value tile-small" id="io">–</div></div>
+    </section>
+
+    <section class="disp-log">
+      <div class="disp-log-title">Device API calls</div>
+      <ul id="log" class="disp-log-list"></ul>
+    </section>
   </section>
 
-  <section class="disp-log">
-    <div class="disp-log-title">Device API calls</div>
-    <ul id="log" class="disp-log-list"></ul>
+  <section class="disp-page" id="tab-home" hidden>
+    <iframe id="home-frame" title="Home controls"></iframe>
   </section>
 
   <script src="/static/src/display.js"></script>

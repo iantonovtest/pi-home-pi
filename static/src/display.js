@@ -1,4 +1,4 @@
-// DSI display (480x800) — polls /api/dashboard and /api/device-activity.
+// DSI display (800x480) — polls /api/dashboard and /api/device-activity.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -88,6 +88,75 @@ function tickClock() {
   const mm = String(d.getMinutes()).padStart(2, "0");
   $("clock").textContent = hh + ":" + mm;
 }
+
+// --- Tabs: "System" (metrics + log) and "Home" (main dashboard iframe) ---
+
+const TAB_HOME_SRC = "/";
+let homeFrameRetries = 0;
+
+function showTab(name) {
+  for (const b of document.querySelectorAll(".disp-tab")) {
+    b.classList.toggle("active", b.dataset.tab === name);
+  }
+  $("tab-system").hidden = name !== "system";
+  $("tab-home").hidden = name !== "home";
+  if (name === "home") {
+    const f = $("home-frame");
+    if (!f.getAttribute("src")) f.setAttribute("src", TAB_HOME_SRC);
+  }
+  try {
+    localStorage.setItem("displayTab", name);
+  } catch (e) {
+    // Storage unavailable — tab still works, just isn't remembered.
+  }
+  history.replaceState(null, "", "#" + name);
+}
+
+for (const b of document.querySelectorAll(".disp-tab")) {
+  b.addEventListener("click", () => showTab(b.dataset.tab));
+}
+
+// The Home iframe is same-origin: hide its own page header so only the
+// device cards show under the tab bar. If the service was down when the
+// tab opened, retry a few times so the kiosk recovers on its own.
+$("home-frame").addEventListener("load", () => {
+  const f = $("home-frame");
+  if (!f.getAttribute("src")) return; // about:blank placeholder, not an error
+  let doc = null;
+  try {
+    doc = f.contentDocument;
+  } catch (e) {
+    doc = null;
+  }
+  if (doc && doc.getElementById("devices")) {
+    homeFrameRetries = 0;
+    if (!doc.getElementById("kiosk-hide-header")) {
+      const st = doc.createElement("style");
+      st.id = "kiosk-hide-header";
+      st.textContent = ".page-header { display: none !important; }";
+      doc.head.appendChild(st);
+    }
+  } else if (homeFrameRetries++ < 5) {
+    setTimeout(() => f.setAttribute("src", "/?retry=" + homeFrameRetries), 10000);
+  }
+});
+
+// Initial tab: #home/#system hash wins (deep link, also used for testing),
+// then the remembered tab, else System.
+(function initTab() {
+  const h = location.hash.slice(1);
+  let name = "system";
+  if (h === "home" || h === "system") {
+    name = h;
+  } else {
+    try {
+      if (localStorage.getItem("displayTab") === "home") name = "home";
+    } catch (e) {
+      // ignore
+    }
+  }
+  showTab(name);
+})();
 
 refreshMetrics();
 refreshLog();
