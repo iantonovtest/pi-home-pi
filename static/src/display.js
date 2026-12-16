@@ -92,17 +92,24 @@ function tickClock() {
 // --- Tabs: "System" (metrics + log) and "Home" (main dashboard iframe) ---
 
 const TAB_HOME_SRC = "/";
+let activeTab = "system";
 let homeFrameRetries = 0;
 
+// Only the visible tab may be live. The embedded dashboard re-renders
+// every 5 s, so switching to System unloads the Home iframe entirely;
+// switching to Home pauses the System pollers (below) the same way.
 function showTab(name) {
+  activeTab = name;
   for (const b of document.querySelectorAll(".disp-tab")) {
     b.classList.toggle("active", b.dataset.tab === name);
   }
   $("tab-system").hidden = name !== "system";
   $("tab-home").hidden = name !== "home";
+  const f = $("home-frame");
   if (name === "home") {
-    const f = $("home-frame");
     if (!f.getAttribute("src")) f.setAttribute("src", TAB_HOME_SRC);
+  } else if (f.getAttribute("src")) {
+    f.removeAttribute("src");
   }
   try {
     localStorage.setItem("displayTab", name);
@@ -161,6 +168,6 @@ $("home-frame").addEventListener("load", () => {
 refreshMetrics();
 refreshLog();
 tickClock();
-setInterval(refreshMetrics, 2000);
-setInterval(refreshLog, 3000);
+setInterval(() => { if (activeTab === "system") refreshMetrics(); }, 2000);
+setInterval(() => { if (activeTab === "system") refreshLog(); }, 3000);
 setInterval(tickClock, 10000);
